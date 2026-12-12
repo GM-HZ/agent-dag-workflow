@@ -73,7 +73,7 @@ try {
     || demo.data.outputs?.total !== 100 || !Array.isArray(demo.data.traceCommand)) {
     throw new Error('packed CLI did not run the bundled demo from the consumer workspace')
   }
-  const trace = JSON.parse(command(process.execPath, [cliPath, ...demo.data.traceCommand.slice(1)], workspace))
+  const trace = JSON.parse(command(demo.data.traceCommand[0], demo.data.traceCommand.slice(1), workspace))
   if (trace.data?.run?.runId !== demo.data.runId || !trace.data.events?.some(event => event.type === 'run.completed')) {
     throw new Error('packed CLI could not read the bundled demo trace in a second process')
   }
@@ -118,6 +118,9 @@ try {
   if (orderRun.data?.status !== 'completed' || orderRun.data.outputs.total !== 100) throw new Error('packed CLI orders starter did not complete')
   const latest = JSON.parse(command(process.execPath, [cliPath, 'trace', '--latest', '--workflow', 'orders', '--stats'], child))
   if (latest.data?.runId !== orderRun.data.runId || latest.data.totals?.attempts !== 3) throw new Error('packed CLI latest Trace selected the wrong run')
+  if (command(process.execPath, [cliPath, '--version'], workspace).trim() !== packedManifest.version) {
+    throw new Error('packed CLI version differs from the package version')
+  }
   const installedSkill = JSON.parse(command(process.execPath, [cliPath, 'skill', 'install'], project))
   const skillPath = join(project, '.agents', 'skills', 'workflow-builder', 'SKILL.md')
   if (installedSkill.data?.created !== true || (await realpath(installedSkill.data.path)) !== await realpath(skillPath)) {

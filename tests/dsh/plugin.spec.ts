@@ -441,12 +441,14 @@ describe('DSH Cordis plugin', () => {
       'workflow_draft_create',
       'workflow_draft_import',
       'workflow_draft_read',
+      'workflow_draft_test',
       'workflow_draft_update',
       'workflow_draft_validate',
       'workflow_nodes_list',
       'workflow_publish',
       'workflow_run',
       'workflow_run_get',
+      'workflow_runs',
       'workflow_search',
       'workflow_validate',
     ])
@@ -794,6 +796,60 @@ describe('DSH Cordis plugin', () => {
     for (const item of mapped.outputs.results as readonly { readonly runId: string }[]) {
       expect((await ctx.workflowRuns.loadRun(item.runId))?.checkpoint).toMatchObject({ status: 'completed', depth: 1 })
     }
+  })
+
+  it.each(['session', 'personal'] as const)('limits %s history to diagnostic summaries and reuses the trial', async historyScope => {
+    const ctx = new Context()
+    await mountRuntime(ctx)
+    await ctx.plugin(DshWorkflowPlugin, { historyScope })
+    const owner = { session: new StubSession() }
+    const other = { session: new StubSession() }
+    const call = (name: string, args: unknown, agent = owner) =>
+      ctx.tools.definitions.get(name)!.execute(args, { agent, signal: new AbortController().signal })
+    const candidate = JSON.parse(readFileSync('examples/order-normalization/baseline.workflow.json', 'utf8'))
+    const inputs = { customer: 'PRIVATE', orders: [{ id: 'secret-order', amount: 42, approved: false }] }
+    const { id } = await ctx.workflowTemplates.createDraft(candidate)
+    const request = { id, expectedRevision: 1, inputs }
+    await expect(call('workflow_draft_test', { ...request, expectedRevision: 2 })).rejects.toThrow(/REVISION_CONFLICT/)
+    const result = await call('workflow_draft_test', request) as { runId: string }
+    expect(result).toMatchObject({ status: 'failed', draftRevision: 1 })
+    expect(await call('workflow_run', { template: candidate, inputs })).toMatchObject({ runId: result.runId })
+    const filters = { status: 'failed', id, limit: 1 }
+    const own = await call('workflow_runs', filters)
+    expect(own).toMatchObject({ scope: historyScope, items: [{
+      runId: result.runId, status: 'failed', failedNode: 'normalize', reason: 'division by zero', owned: true,
+    }] })
+    const page = await call('workflow_runs', filters, other)
+    expect(page).toMatchObject({ items: historyScope === 'personal' ? [{ runId: result.runId, owned: false }] : [] })
+    expect(JSON.stringify(page)).not.toMatch(/PRIVATE|secret-order|authorityRef|dsh-session:|inputs|outputs/)
+    await expect(call('workflow_run_get', { runId: result.runId }, other)).rejects.toThrow(/WORKFLOW_AUTHORITY_DENIED/)
+    await expect(call('workflow_runs', { authorityRef: 'other' })).rejects.toThrow(/Invalid workflow history/)
+    await expect(call('workflow_runs', { limit: 11 })).rejects.toThrow(/Invalid workflow history/)
+    expect(await call('workflow_runs', { through: 0 })).toMatchObject({ items: [] })
+    expect(await call('workflow_runs', { query: 'nonexistent' })).toMatchObject({ items: [] })
+    expect((await ctx.workflowRuns.listRuns!()).items).toHaveLength(1)
+    expect(await call('workflow_draft_test', { ...request, idempotencyKey: 'manual-new-run' })).not.toMatchObject({ runId: result.runId })
+    expect(await call('workflow_draft_test', request, other)).not.toMatchObject({ runId: result.runId })
+  })
+
+  it('checks explicit consent and deduplicates live trials before dispatching tools', async () => {
+    const ctx = new Context()
+    await mountRuntime(ctx)
+    await ctx.plugin(DshWorkflowPlugin)
+    const agent = { session: new StubSession() }
+    const execution = { agent, signal: new AbortController().signal }
+    vi.spyOn(ctx.tools, 'schemas').mockReturnValue([{ name: 'echo', description: 'Echo', parameters: { type: 'object' } }])
+    const handler = vi.spyOn(ctx.tools, 'handler')
+    const { id } = await ctx.workflowTemplates.createDraft(template())
+    const args = { id, expectedRevision: 1, inputs: { message: 'hello' } }
+    const trial = ctx.tools.definitions.get('workflow_draft_test')!
+    await expect(trial.execute(args, execution)).rejects.toThrow(/allowLive/)
+    await expect(ctx.tools.definitions.get('workflow_run')!.execute({ template: template(), inputs: args.inputs }, execution)).rejects.toThrow(/allowLive/)
+    expect(handler).not.toHaveBeenCalled()
+    const request = { ...args, allowLive: true }
+    const first = await trial.execute(request, execution) as { runId: string }
+    expect(await trial.execute(request, execution)).toMatchObject({ runId: first.runId, status: 'completed' })
+    expect(handler).toHaveBeenCalledTimes(1)
   })
 
   it('exposes the guarded authoring CRUD, validation, publish, and run tools', async () => {

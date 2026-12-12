@@ -1,3 +1,4 @@
+import { checkTrialEffects, trialKey } from './trial.js'
 import { snapshotJsonObject, snapshotJsonValue, type JsonObject, type WorkflowTemplate } from '../core/index.js'
 import type { WorkflowRuntimeApi } from '../runtime/index.js'
 import { WorkflowAccessError, normalizeWorkflowAccessError } from './errors.js'
@@ -118,11 +119,7 @@ export class WorkflowAgentAccess implements WorkflowAgentAccessApi {
       const template = draft.template
       if (!template) throw new WorkflowAccessError('WORKFLOW_NOT_FOUND', 'Draft template unavailable')
       const effects = new Map((await this.runtime.listNodes()).map(node => [node.uses, node.effects]))
-      const external = template.spec.nodes.filter(node => effects.get(node.uses) !== 'deterministic')
-      if (external.length && allowLive !== true) {
-        throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID',
-          `Draft contains external nodes (${external.map(node => node.id).join(', ')}). Use --allow-live only for an authorized live test.`)
-      }
+      checkTrialEffects(template, uses => effects.get(uses) === 'deterministic', allowLive)
       const { diagnostics } = await this.validate(template, context, inputs)
       if (diagnostics.some(item => item.severity === 'error')) {
         throw new WorkflowAccessError('WORKFLOW_VALIDATION_FAILED', 'Draft is not ready for this input', { diagnostics })
@@ -131,6 +128,7 @@ export class WorkflowAgentAccess implements WorkflowAgentAccessApi {
       await this.#authorize({ operation: 'run', context, workflowId: id })
       const handle = await this.runtime.launch({
         target: { type: 'inline', template }, inputs, authorityRef: context.authorityRef, authority: context.authority,
+        idempotencyKey: trialKey(draft.semanticHash, inputs, request.idempotencyKey),
         origin: { ...context.origin, sourceRef: `draft:${id}@${draft.revision}` },
         ...(context.signal === undefined ? {} : { interruptionSignal: context.signal }),
       })

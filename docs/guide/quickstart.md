@@ -2,6 +2,10 @@
 
 用 npm 包自带的订单整理 Workflow 完成第一次运行。这份示例用固定输入处理三笔订单，无需模型账号或外部 Tool。
 
+## 先确认安装方式
+
+使用本地安装时，在项目目录中用 `npm exec --no -- adw` 代替文档中的简写 `adw`。首次下载依赖可能需要几十秒。安装后可用 `npm exec --no -- adw --version` 查看版本。
+
 ## 1. 运行内置示例
 
 需要 Node.js 22.19 或更新版本。可以在任意有写权限的目录运行这条命令。
@@ -35,6 +39,8 @@ npm exec -- adw publish orders --expected 1
 npm exec -- adw run orders@1 --input input.json
 ```
 
+首次运行 `doctor` 显示 `state: missing` 表示该路径还没有数据库。保存草稿或执行示例后会自动创建。如果你在找以前的运行，先核对数据库路径和执行身份。
+
 第一次执行会得到 `orders@1` 的运行结果。改 `input.json` 里的客户或订单后，直接再次调用 `orders@1`。改流程逻辑时才需要保存草稿和发布新修订。生成的 `.agent-dag-workflow.json` 固定项目数据库路径，子目录里的命令也可以找到同一个数据库。
 
 ## 3. 找回运行并导出日志
@@ -53,6 +59,8 @@ npm exec -- adw trace RUN_ID --events
 ```
 
 如果只运行了第一步的 `demo`，用原目录里的 `npx --package @gm-hz/agent-dag-workflow adw runs --workflow script-transform-demo` 找回运行。`demo` 输出的 `data.traceCommand` 也包含实际 Run ID 和数据库路径。
+
+`data.traceCommand` 是参数数组，包含当前 Node 和 CLI 的实际路径。程序可直接以第一个元素为可执行文件、其余元素为参数执行，无需全局安装。在终端中按上面的命令替换 Run ID 即可。
 
 完整导出用 `--all`。JSONL 的第一行是运行快照，之后按序记录截至导出开始时已提交的所有 Journal 事件。运行完成、失败、取消或暂停都可以导出。
 

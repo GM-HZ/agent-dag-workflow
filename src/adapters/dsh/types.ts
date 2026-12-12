@@ -201,6 +201,8 @@ export interface DshWorkflowRun {
 }
 
 export interface DshWorkflowPluginConfig {
+  /** Personal scope shares bounded diagnostic summaries across local DSH sessions only. */
+  readonly historyScope?: 'session' | 'personal'
   readonly catalog?: 'memory' | 'external'
   readonly runStore?: 'memory' | 'external'
   readonly artifactStore?: WorkflowArtifactStore

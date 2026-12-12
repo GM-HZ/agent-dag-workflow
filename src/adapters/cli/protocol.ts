@@ -54,7 +54,7 @@ export function workflowCliErrorHints(error: WorkflowAccessErrorShape): readonly
   if (error.code === 'WORKFLOW_RUN_FAILED' && ['TOOL_GATEWAY_MISSING', 'AGENT_GATEWAY_MISSING'].includes(engineCode(error) ?? '')) {
     return [...common, 'Pass --host <module.mjs> with the required generic Tool/Agent gateway.']
   }
-  if (error.code === 'WORKFLOW_REQUEST_INVALID') return ['Check adw help <command> --json for supported parameters.']
+  if (error.code === 'WORKFLOW_REQUEST_INVALID') return ['Check npm exec --no -- adw help COMMAND --json for supported parameters.']
   return common
 }
 
@@ -63,7 +63,7 @@ export function workflowCliRunHints(result: { readonly runId: string; readonly s
   if (!common) return []
   return [
     ...common,
-    `adw trace ${result.runId} --events`,
+    `Use data.traceCommand for the original database and identity. In the same configured project: npm exec --no -- adw trace ${result.runId} --events`,
     ...(/(?:TOOL|AGENT)_GATEWAY_MISSING|Workflow(?:Tool|Agent)Gateway/u.test(result.error ?? '')
       ? ['Pass --host <module.mjs> with the gateway required by the failed node.'] : []),
   ]

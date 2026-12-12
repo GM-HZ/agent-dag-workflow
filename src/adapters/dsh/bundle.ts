@@ -21,6 +21,8 @@ import {
 } from './services.js'
 
 export interface Config {
+  /** Opt in only for a private single-user DSH_HOME. Never grants execution or full run access. */
+  readonly historyScope?: 'session' | 'personal'
   /** SQLite file path. The DSH bundle patch supplies a durable path under DSH_HOME. */
   readonly databasePath?: string
   /** Select metadata-only or content capture for audit and recorded replay. */
@@ -34,6 +36,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const path = config.databasePath ?? ':memory:'
   if (typeof path !== 'string' || path.length === 0) {
     throw new Error('agent-dag-workflow databasePath must be a non-empty string')
+  }
+  const historyScope = config.historyScope ?? 'session'
+  if (historyScope !== 'session' && historyScope !== 'personal') throw new Error('invalid workflow history scope')
+  if (historyScope === 'personal' && path === ':memory:') {
+    throw new Error('Personal history requires a persistent databasePath. Keep databasePath in the same DSH config override as historyScope.')
   }
   const captureMode = config.captureMode ?? 'standard'
   if (captureMode !== 'metadata' && captureMode !== 'standard' && captureMode !== 'replayable') throw new Error('invalid workflow capture mode')
@@ -56,6 +63,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const artifactStore = new SqliteWorkflowArtifactStore({ path })
   ctx.effect(() => () => { artifactStore.close() }, 'agent-dag-workflow: close SQLite artifacts')
   await ctx.plugin(DshWorkflow, {
+    historyScope,
     catalog: 'external',
     runStore: 'external',
     artifactStore,

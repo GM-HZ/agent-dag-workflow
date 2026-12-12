@@ -4,6 +4,8 @@
 
 ## Codex Plugin
 
+> 以下简写 `adw` 在本地项目中用 `npm exec --no -- adw` 执行。
+
 在现有 npm 项目根目录执行。`skill install` 会把入口和按需参考文件一起安装到项目的 `.agents/skills`。同样的文件会被复用，已有的不同内容会保留。升级项目 npm 依赖后，运行 `npm exec --no -- adw skill status` 对比已安装版本、包内版本和文件摘要。
 
 ```bash

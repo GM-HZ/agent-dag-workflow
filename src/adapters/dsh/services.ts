@@ -233,6 +233,8 @@ export class WorkflowNodeRegistryService extends Service {
   }
 }
 
+type RecentRunQuery = Pick<WorkflowRunHistoryQuery, 'templateId' | 'query' | 'status' | 'from' | 'through' | 'limit'>
+
 export abstract class DagWorkflowEngineService extends Service {
   constructor(ctx: Context) {
     super(ctx, 'dagWorkflowEngine')
@@ -244,6 +246,7 @@ export abstract class DagWorkflowEngineService extends Service {
   abstract cancel(request: import('./types.js').DshDagWorkflowCancelRequest): Promise<WorkflowRunResult>
   abstract owns(runId: string, parent: object): Promise<boolean>
   abstract authorityRefFor?(parent: object): string | undefined
+  abstract recentRuns?(query: RecentRunQuery, parent: object): Promise<JsonObject>
   abstract readRun?(selector: RunSelector, parent: object): Promise<WorkflowRunProjection>
   abstract listRuns?(query: Omit<WorkflowRunHistoryQuery, 'authorityRef'>, parent: object): Promise<WorkflowRunHistoryPage>
   abstract isActive?(runId: string): boolean
@@ -565,6 +568,48 @@ export class DshDagWorkflowEngineService extends DagWorkflowEngineService {
     const authorityRef = this.authorityReference(parent)
     const page = await this.runtime.listRuns({ ...query, authorityRef })
     return { ...page, items: page.items.filter(item => item.authorityRef === authorityRef) }
+  }
+
+  // Separate from listRuns: Canvas, full receipts and mutations always retain their owner checks.
+  async recentRuns(query: RecentRunQuery, parent: object): Promise<JsonObject> {
+    if (!isDshAgentLike(parent)) throw new WorkflowExecutionError('DSH_AGENT_INVALID', 'parent must expose a DSH Session')
+    const owner = this.authorityReference(parent)
+    const personal = this.config.historyScope === 'personal' && owner.startsWith('dsh-session:')
+    const limit = query.limit ?? 5
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10) throw new Error('history limit must be 1-10')
+    const page = await this.runtime.listRuns({
+      ...query, limit, ...(personal ? { origin: 'dsh' } : { authorityRef: owner }),
+    })
+    const visible = page.items.filter(item => personal
+      ? item.origin.type === 'host' && item.origin.source === 'dsh' && item.authorityRef.startsWith('dsh-session:')
+      : item.authorityRef === owner)
+    const items = await Promise.all(visible.map(async item => {
+      const { runId, templateId, templateName, revision, status, updatedAt } = item
+      const summary = {
+        runId, templateId, templateName, status, updatedAt, owned: item.authorityRef === owner,
+        ...(revision === undefined ? {} : { revision }),
+      }
+      if (status !== 'failed') return summary
+      const failures = await this.ctx.workflowRuns.queryEvents?.(runId, {
+        afterSeq: 0, throughSeq: item.checkpointSeq, limit: 10, descending: true, failuresOnly: true,
+      })
+      const failed = failures?.find(event => event.type === 'node.failed')
+      if (!failed) return summary
+      // Messages can include Host payloads. Only expose known diagnostics and stable error codes.
+      return {
+        ...summary, failedNode: failed.nodeId, seq: failed.seq,
+        ...(failed.errorCode && /^[A-Z][A-Z0-9_]{0,79}$/.test(failed.errorCode) ? { errorCode: failed.errorCode } : {}),
+        ...(failed.error === 'division by zero' ? { reason: 'division by zero' } : {}),
+      }
+    }))
+    return snapshotJsonValue({
+      scope: personal ? 'personal' : 'session', items,
+      ...(items.length ? {
+        hint: 'Report items[].runId verbatim as the verified Run ID, including dag-idem- IDs. It is never an idempotencyKey. For owned=false use this summary only. Full lookup is restricted to the original owner.',
+      } : { hint: personal
+        ? 'No matching DSH runs. Check the workflow filter or original profile.'
+        : 'Only the current authority is visible. Reopen the original session or check its Canvas history. Do not retry or inspect another database.' }),
+    }) as JsonObject
   }
 
   private authorityReference(parent: DshAgentLike): string {

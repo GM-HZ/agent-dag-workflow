@@ -12,6 +12,19 @@ function run(source: string, input: Record<string, import('../../src/core/index.
 }
 
 describe('json.expr@1', () => {
+  it('adds fixed-scale decimals without silently rounding or changing sum', () => {
+    const calculate = (values: number[], scale = 2) => run('{ total: sumDecimal(input.values, input.scale) }', { values, scale })
+    expect(calculate([0.1, 0.2])).toEqual({ total: 0.3 })
+    expect(calculate([-0.01, 1.15, 0.29])).toEqual({ total: 1.43 })
+    expect(calculate([])).toEqual({ total: 0 })
+    expect(calculate([0.000001, 0.000002], 6)).toEqual({ total: 0.000003 })
+    expect(calculate([10, -2], 0)).toEqual({ total: 8 })
+    for (const invalid of [[1.005], [1e-7], [1e21], [9e13, 9e13]]) expect(() => calculate(invalid)).toThrow(/sumDecimal/)
+    for (const scale of [-1, 1.5, 7]) expect(() => calculate([1], scale)).toThrow(/scale/)
+    expect(() => calculate(['1' as unknown as number])).toThrow(/number/)
+    expect(run('{ total: sum([0.1, 0.2]) }')).toEqual({ total: 0.1 + 0.2 })
+  })
+
   it('builds typed object outputs from input paths and operators', () => {
     expect(run(`{
       fullName: upper(input.first + " " + input.last),

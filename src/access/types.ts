@@ -94,6 +94,7 @@ export interface WorkflowDraftTestRequest {
   readonly expectedRevision: number
   readonly inputs: JsonObject
   readonly allowLive?: boolean
+  readonly idempotencyKey?: string
 }
 
 export type WorkflowDraftTestResult = Exclude<WorkflowAgentRunResult, { status: 'accepted' }> & WorkflowValidationResult & {
