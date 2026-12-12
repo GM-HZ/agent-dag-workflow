@@ -2,6 +2,8 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { parse } from 'yaml'
+import { WorkflowAccessError, workflowAccessErrorShape } from '../../access/index.js'
+import { runReceipt, validationReport, withRunHints } from '../../access/invocation.js'
 import {
   isJsonObject,
   snapshotJsonObject,
@@ -30,6 +32,7 @@ type AuthoringContext = Context & {
 const objectOutput = { type: 'object' } as const
 const templateProperty = { type: 'object', description: 'A complete WorkflowTemplate v1 JSON object.' } as const
 const idProperty = { type: 'string', pattern: '^[a-z][a-z0-9-]*$' } as const
+const keyProperty = { type: 'string', minLength: 1, maxLength: 512 } as const
 const revisionProperty = { type: 'integer', minimum: 1 } as const
 const DSH_STRUCTURED_OUTPUT_SCHEMA = Object.freeze({
   dialect: 'dsh.object-json-schema/v1',
@@ -131,10 +134,15 @@ export function workflowToolDefinitions(ctx: Context): readonly DshWorkflowToolD
       const draft = await ctx.workflowTemplates.readDraft(stringArg(args, 'id'))
       return { revision: draft.revision, diagnostics: snapshotJsonValue(await validateTemplate(ctx, draft.template, args, execution)) }
     }, true),
-    tool('workflow_validate', 'Compile a candidate workflow. Provide inputs to also check readiness in the calling Agent scope.', {
-      template: { ...templateProperty, required: true },
-      inputs: { type: 'object' },
-    }, async (args, execution) => ({ diagnostics: snapshotJsonValue(await validateTemplate(ctx, templateArg(args, 'template'), args, execution)) }), true),
+    tool('workflow_validate', 'Check an exact published id + revision or a candidate template without running. Supply inputs to check readiness.', {
+      id: idProperty, revision: revisionProperty, template: templateProperty, inputs: { type: 'object' },
+    }, async (args, execution) => {
+      const target = workflowTarget(args)
+      if (target.type === 'inline') return { diagnostics: snapshotJsonValue(await validateTemplate(ctx, target.template, args, execution)) }
+      const published = await ctx.workflowTemplates.getPublished(target.id, target.revision)
+      const diagnostics = await validateTemplate(ctx, published.template, args, execution)
+      return snapshotJsonValue(validationReport(`${target.id}@${target.revision}`, diagnostics) as unknown as JsonValue)
+    }, true),
     tool('workflow_diff', 'Compare a candidate against the current draft and separate semantic, layout, node, and edge changes.', {
       id: { ...idProperty, required: true },
       candidate: { ...templateProperty, required: true },
@@ -148,29 +156,48 @@ export function workflowToolDefinitions(ctx: Context): readonly DshWorkflowToolD
       revision: revisionProperty,
       template: templateProperty,
       inputs: { type: 'object', required: true },
+      idempotencyKey: keyProperty,
     }, async (args, execution) => {
       const parent = execution.agent
       if (parent === undefined) throw new Error('workflow_run requires a calling Agent')
       const input = objectArg(args, 'inputs')
-      const candidate = objectArgs(args)
-      const hasId = candidate.id !== undefined
-      const hasTemplate = candidate.template !== undefined
-      if (hasId === hasTemplate) throw new Error('workflow_run requires exactly one of id or template')
-      if (!hasId && candidate.revision !== undefined) throw new Error('workflow_run revision is valid only with id')
-      if (hasId && candidate.revision === undefined) throw new Error('workflow_run requires an explicit revision with id')
-      const target = hasId
-        ? { type: 'published' as const, id: stringArg(args, 'id'), revision: integerArg(args, 'revision') }
-        : { type: 'inline' as const, template: templateArg(args, 'template') }
-      const run = await ctx.dagWorkflowEngine.start({ target, inputs: input, parent, interruptionSignal: execution.signal })
+      const key = objectArgs(args).idempotencyKey
+      const run = await ctx.dagWorkflowEngine.start({
+        target: workflowTarget(args), inputs: input, parent, interruptionSignal: execution.signal,
+        ...(key === undefined ? {} : { idempotencyKey: stringArg(args, 'idempotencyKey') }),
+      })
       const result = await settleRun(run)
-      return snapshotJsonValue({
+      return snapshotJsonValue(withRunHints({
         runId: result.runId,
         status: result.status,
         ...(result.status === 'completed' ? { outputs: result.outputs } : { error: result.error }),
         ...('needsAttention' in result && result.needsAttention !== undefined ? { needsAttention: result.needsAttention } : {}),
-      })
+      }) as unknown as JsonValue)
     }),
+    tool('workflow_run_get', 'Read a run owned by this Agent by runId or idempotencyKey (exactly one). Never starts a run.', {
+      runId: { type: 'string', minLength: 1, maxLength: 1024 }, idempotencyKey: keyProperty,
+    }, async (args, execution) => {
+      if (!execution.agent) throw new WorkflowAccessError('WORKFLOW_AUTHORITY_DENIED', 'A calling Agent is required')
+      if (!ctx.dagWorkflowEngine.readRun) throw new WorkflowAccessError('WORKFLOW_HISTORY_UNAVAILABLE', 'Run lookup unavailable')
+      const selector = objectArgs(args)
+      const run = await ctx.dagWorkflowEngine.readRun({
+        ...(selector.runId === undefined ? {} : { runId: stringArg(args, 'runId') }),
+        ...(selector.idempotencyKey === undefined ? {} : { idempotencyKey: stringArg(args, 'idempotencyKey') }),
+      }, execution.agent)
+      return snapshotJsonValue(runReceipt(run, selector.idempotencyKey !== undefined, true) as unknown as JsonValue)
+    }, true),
   ]
+}
+
+function workflowTarget(args: unknown) {
+  const { id, template, revision } = objectArgs(args)
+  if ((id === undefined) === (template === undefined)) throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', 'Provide exactly one of id or template')
+  if (id === undefined) {
+    if (revision !== undefined) throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', 'revision is valid only with id')
+    return { type: 'inline' as const, template: templateArg(args, 'template') }
+  }
+  if (revision === undefined) throw new WorkflowAccessError('WORKFLOW_REVISION_REQUIRED', 'An explicit revision is required with id')
+  return { type: 'published' as const, id: stringArg(args, 'id'), revision: integerArg(args, 'revision') }
 }
 
 function validateTemplate(ctx: Context, template: WorkflowTemplate, args: unknown, execution: DshToolRunContextLike) {
@@ -206,7 +233,14 @@ function tool(
     },
     ...(concurrencySafe ? { isConcurrencySafe: () => true } : {}),
     async execute(args, context) {
-      return snapshotJsonValue(await execute(snapshotJsonObject(args), context))
+      try { return snapshotJsonValue(await execute(snapshotJsonObject(args), context)) }
+      catch (error) {
+        const shape = workflowAccessErrorShape(error)
+        if (!shape.hints) throw error
+        throw Object.assign(new Error(stableJsonStringify(shape as unknown as JsonObject), { cause: error }), {
+          code: shape.code, hints: shape.hints,
+        })
+      }
     },
   }
 }
@@ -236,6 +270,7 @@ export function renderWorkflowToolOutput(name: string, value: JsonValue): string
     ].join('\n')
   }
   if (name === 'workflow_draft_validate' || name === 'workflow_validate') {
+    if (value.ref !== undefined) return stableJsonStringify(value)
     const diagnostics = Array.isArray(value.diagnostics) ? value.diagnostics : []
     const errors = diagnostics.filter(item => isJsonObject(item) && item.severity === 'error').length
     const warnings = diagnostics.length - errors
@@ -252,6 +287,7 @@ export function renderWorkflowToolOutput(name: string, value: JsonValue): string
   if (name === 'workflow_run') {
     const details: JsonObject = value.outputs === undefined
       ? {
+          ...(value.hints === undefined ? {} : { hints: value.hints }),
           ...(value.error === undefined ? {} : { error: value.error }),
           ...(value.needsAttention === undefined ? {} : { needsAttention: value.needsAttention }),
         }

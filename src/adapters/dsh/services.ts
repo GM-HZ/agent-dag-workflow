@@ -1,4 +1,6 @@
 import { Context, Service } from '@deepseek-ai/cordis'
+import { WorkflowAgentAccess, type WorkflowRunProjection } from '../../access/index.js'
+import { readAgentRun, type RunSelector } from '../../access/invocation.js'
 import { randomUUID } from 'node:crypto'
 import {
   InMemoryWorkflowRunStore,
@@ -240,6 +242,7 @@ export abstract class DagWorkflowEngineService extends Service {
   abstract cancel(request: import('./types.js').DshDagWorkflowCancelRequest): Promise<WorkflowRunResult>
   abstract owns(runId: string, parent: object): Promise<boolean>
   abstract authorityRefFor?(parent: object): string | undefined
+  abstract readRun?(selector: RunSelector, parent: object): Promise<WorkflowRunProjection>
   abstract listRuns?(query: Omit<WorkflowRunHistoryQuery, 'authorityRef'>, parent: object): Promise<WorkflowRunHistoryPage>
   abstract isActive?(runId: string): boolean
 }
@@ -544,6 +547,13 @@ export class DshDagWorkflowEngineService extends DagWorkflowEngineService {
 
   authorityRefFor(parent: object): string | undefined {
     return isDshAgentLike(parent) ? this.authorityReference(parent) : undefined
+  }
+
+  async readRun(selector: RunSelector, parent: object) {
+    if (!isDshAgentLike(parent)) throw new WorkflowExecutionError('DSH_AGENT_INVALID', 'parent must expose a DSH Session')
+    return readAgentRun(new WorkflowAgentAccess(this.runtime), selector, {
+      authorityRef: this.authorityReference(parent), authority: parent, origin: { type: 'host', source: 'dsh' },
+    })
   }
 
   async listRuns(query: Omit<WorkflowRunHistoryQuery, 'authorityRef'>, parent: object): Promise<WorkflowRunHistoryPage> {

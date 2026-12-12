@@ -180,6 +180,7 @@ export interface WorkflowAccessErrorShape {
   readonly code: string
   readonly message: string
   readonly diagnostics?: readonly WorkflowDiagnostic[]
+  readonly hints?: readonly string[]
   readonly details?: JsonValue
 }
 
@@ -187,6 +188,7 @@ export interface WorkflowAgentAccessApi {
   search(request: WorkflowSearchRequest, context: AgentAccessContext): Promise<WorkflowSearchResult>
   describe(request: WorkflowDescribeRequest, context: AgentAccessContext): Promise<WorkflowDescription>
   run(request: WorkflowAgentRunRequest, context: AgentAccessContext): Promise<WorkflowAgentRunResult>
+  getRunByKey?(key: string, context: AgentAccessContext): Promise<WorkflowRunProjection>
   getRun(runId: string, context: AgentAccessContext): Promise<WorkflowRunProjection>
   listRuns?(request: WorkflowRunHistoryRequest, context: AgentAccessContext): Promise<WorkflowRunHistoryProjection>
   trace(request: WorkflowTraceRequest, context: AgentAccessContext): Promise<WorkflowTraceProjection>

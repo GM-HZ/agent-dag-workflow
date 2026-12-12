@@ -10,6 +10,7 @@ import {
   type WorkflowAgentAccessApi,
   type WorkflowRunProjection,
 } from '../../access/index.js'
+import { compactSearch, runReceipt, validatePublished } from '../../access/invocation.js'
 import { materializeWorkflowTemplate, parseWorkflowTemplate, snapshotJsonObject, snapshotJsonValue, type JsonObject, type JsonValue, type WorkflowEvent, type WorkflowRunHistoryCursor } from '../../core/index.js'
 import { createWorkflowEvidence, verifyWorkflowEvidence } from '../../journal/index.js'
 import { createWorkflowCliApplication, loadWorkflowCliHost, type WorkflowCliApplication } from './application.js'
@@ -41,7 +42,12 @@ export async function runWorkflowCli(
   try {
     const args = argv.slice(1)
     if (argv[0] === '--help' || argv[0] === 'help' || args.includes('--help')) {
-      io.stdout(usage(argv[0] === 'help' ? argv[1] : argv[0] === '--help' ? undefined : argv[0]))
+      const direct = argv[0] !== 'help' && argv[0] !== '--help'
+      if (args.includes('--json')) {
+        const [target] = assertArguments(args, [], ['--json', '--help'], 0, direct ? 0 : 1)
+        const help = commandHelp(direct ? argv[0] : target)
+        io.stdout(JSON.stringify(workflowCliSuccess('help', Date.now() - startedAt, help)))
+      } else io.stdout(usage(direct ? argv[0] : argv[1]))
       return 0
     }
     validateCommandArguments(argv[0], args)
@@ -77,6 +83,9 @@ export async function runWorkflowCli(
     if (resolved.hostRequiresExplicitSelection) {
       invalid(`The discovered config defines a Host module. Use --config ${JSON.stringify(resolved.configPath)} or pass --host explicitly to load it.`)
     }
+    if (argv[0] === 'run-get' && !existsSync(resolved.databasePath)) {
+      throw new WorkflowAccessError('WORKFLOW_RUN_NOT_FOUND', 'No workflow database at the selected path')
+    }
     if (argv[0] === 'trace' && hasFlag(args, '--latest') && !existsSync(resolved.databasePath)) {
       throw noVisibleTraceRun(option(args, '--workflow'))
     }
@@ -96,7 +105,7 @@ export async function runWorkflowCli(
     return result.exitCode
   } catch (error: unknown) {
     io.stdout(JSON.stringify(workflowCliFailure(command, Date.now() - startedAt, error)))
-    if (normalizeWorkflowAccessError(error).code === 'WORKFLOW_REQUEST_INVALID') io.stderr(usage())
+    if (normalizeWorkflowAccessError(error).code === 'WORKFLOW_REQUEST_INVALID') io.stderr(usage(argv[0]))
     return workflowCliExitCode(error)
   } finally {
     await application?.close()
@@ -118,11 +127,12 @@ async function executeCommand(
       const query = positional(args, 0)
       const limit = optionalInteger(args, '--limit')
       const after = option(args, '--after')
-      return success(await access.search({
+      const page = await access.search({
         ...(query === undefined ? {} : { query }),
         ...(limit === undefined ? {} : { limit }),
         ...(after === undefined ? {} : { after }),
-      }, context))
+      }, context)
+      return success(hasFlag(args, '--compact') ? compactSearch(page) : page)
     }
     case 'describe': return success(await access.describe({
       ref: requiredPositional(args, 0, 'describe requires workflow id@revision'),
@@ -180,7 +190,13 @@ async function executeCommand(
       const backup = await copyWorkflowDatabase(options.databasePath, output)
       return success({ ...await application.runStore.prune({ ...selection, runIds: preview.runIds }), backup })
     }
-    case 'run-get': return success(await access.getRun(requiredPositional(args, 0, 'run-get requires runId'), context))
+    case 'run-get': {
+      const key = option(args, '--idempotency-key')
+      const run = key === undefined
+        ? await access.getRun(requiredPositional(args, 0, 'run-get requires runId'), context)
+        : await access.getRunByKey(key, context)
+      return success(runReceipt(run, key !== undefined, hasFlag(args, '--compact')))
+    }
     case 'trace': return traceWorkflow(access, args, context, io)
     case 'evidence': {
       const runId = requiredPositional(args, 0, 'evidence requires a Run ID')
@@ -223,8 +239,10 @@ async function executeCommand(
       const templateFile = requiredPositional(args, 0, 'validate requires template file or -')
       if (templateFile === '-' && option(args, '--input') === '-') invalid('validate cannot read both template and inputs from stdin')
       const inputs = await readInputs('validate', args, io)
-      const template = await readTemplateSource(templateFile, io)
-      const result = await access.validate(template, context, inputs)
+      // A bare id@revision always denotes a published snapshot. Prefix a matching local file with ./.
+      const result = /^[a-z][a-z0-9-]*@[0-9]+$/.test(templateFile)
+        ? await validatePublished(access, templateFile, context, inputs)
+        : await access.validate(await readTemplateSource(templateFile, io), context, inputs)
       if (hasFlag(args, '--strict') && result.diagnostics.some(item => item.severity === 'error')) {
         throw new WorkflowAccessError('WORKFLOW_VALIDATION_FAILED', 'Workflow validation reported errors', { diagnostics: result.diagnostics })
       }
@@ -606,7 +624,7 @@ function validateCommandArguments(command: string | undefined, args: readonly st
       return
     }
     case 'demo': assertArguments(args, [], [], 0, 0); return
-    case 'search': assertArguments(args, ['--limit', '--after'], [], 0, 1); return
+    case 'search': assertArguments(args, ['--limit', '--after'], ['--compact'], 0, 1); return
     case 'describe': assertArguments(args, ['--view'], [], 1, 1); return
     case 'run': assertArguments(args, ['--input', '--input-json', '--idempotency-key'], ['--detach'], 1, 1); return
     case 'runs': assertArguments(args, ['--workflow', '--status', '--limit', '--after', '--query', '--origin', '--revision', '--from', '--through', '--format'], ['--latest'], 0, 0); return
@@ -615,7 +633,12 @@ function validateCommandArguments(command: string | undefined, args: readonly st
     case 'backup-verify':
     case 'restore': assertArguments(args, [], [], 1, 1); return
     case 'archive': assertArguments(args, ['--before', '--limit', '--output'], ['--apply'], 0, 0); return
-    case 'run-get': assertArguments(args, [], [], 1, 1); return
+    case 'run-get': {
+      const count = hasFlag(args, '--idempotency-key') ? 0 : 1
+      assertArguments(args, ['--idempotency-key'], ['--compact'], count, count)
+      if ((option(args, '--idempotency-key')?.length ?? 0) > 512) invalid('idempotencyKey must be 1-512 characters')
+      return
+    }
     case 'trace': {
       const latest = hasFlag(args, '--latest')
       assertArguments(args, ['--view', '--format', '--after', '--limit', '--output', ...(latest ? ['--workflow'] : [])],
@@ -719,7 +742,7 @@ function hasFlag(args: readonly string[], name: string): boolean { return args.i
 
 function positional(args: readonly string[], index: number): string | undefined {
   const values: string[] = []
-  const flags = new Set(['--detach', '--follow', '--events', '--all', '--once', '--strict', '--latest', '--apply', '--artifacts', '--yes', '--review'])
+  const flags = new Set(['--compact', '--detach', '--follow', '--events', '--all', '--once', '--strict', '--latest', '--apply', '--artifacts', '--yes', '--review'])
   for (let offset = 0; offset < args.length; offset++) {
     const value = args[offset]!
     if (value.startsWith('--')) { if (!flags.has(value)) offset++; continue }
@@ -771,40 +794,53 @@ async function readProcessStdin(): Promise<string> {
 
 function invalid(message: string): never { throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', message) }
 function renderError(error: unknown): string { return error instanceof Error ? error.message : String(error) }
-function usage(command?: string): string {
-  const commands: Readonly<Record<string, string>> = {
-    init: 'init [NEW_DIRECTORY]                Create an editable orders workflow and a project config',
-    skill: 'skill install                       Install the packaged workflow-builder Skill in this project',
-    demo: 'demo                                Run the bundled orders example',
-    search: 'search [query] [--limit N] [--after ID]',
-    describe: 'describe ID@REV [--view summary|schema|template]',
-    validate: 'validate TEMPLATE [--input FILE | --input-json JSON] [--strict]',
-    draft: 'draft get ID [--view summary|template] | draft put TEMPLATE [--expected REV]',
-    diff: 'diff ID TEMPLATE',
-    publish: 'publish ID --expected DRAFT_REV',
-    nodes: 'nodes search [query] [--limit N]',
-    run: 'run ID@REV [--input FILE | --input-json JSON] [--detach] [--idempotency-key KEY]',
-    runs: 'runs [--workflow ID] [--query TEXT] [--status STATUS] [--revision REV] [--origin TYPE] [--from TIME_MS] [--through TIME_MS] [--limit N | --latest] [--after CURSOR] [--format json|table]',
-    'run-get': 'run-get RUN_ID',
-    trace: 'trace RUN_ID or trace --latest [--workflow ID] [--events | --follow | --all | --stats] [--limit N] [--format json|jsonl] [--output FILE]',
-    'verify-log': 'verify-log FILE                     Check a Journal export and its checkpoint sequence',
-    evidence: 'evidence RUN_ID [--output FILE] [--redact FIELD,FIELD] [--artifacts]',
-    'verify-evidence': 'verify-evidence FILE          Check an evidence bundle checksum',
-    case: 'case from-run RUN_ID [--output FILE] [--redact FIELD,FIELD] | case compare CASE_OR_DIR --base TEMPLATE_OR_REF --candidate TEMPLATE_OR_REF [--output FILE] [--review]',
-    replay: 'replay RUN_ID [--mode inspect|recorded|live] [--yes]',
-    resume: 'resume RUN_ID [--resolutions FILE]',
-    cancel: 'cancel RUN_ID [--reason TEXT]',
-    doctor: 'doctor                              Show the active database, config and authority',
-    backup: 'backup FILE                         Create a consistent SQLite snapshot',
-    'backup-verify': 'backup-verify FILE                  Check the integrity of a SQLite snapshot',
-    restore: 'restore SNAPSHOT --db NEW_DATABASE  Restore into a fresh SQLite file',
-    archive: 'archive --before TIME_MS [--limit N] [--apply --output SNAPSHOT]',
-    worker: 'worker --once [--worker-id ID] [--lease-ms N]',
-    schedule: 'schedule list | status ID | publish ID --workflow ID@REV --cron EXPR --timezone TZ | enable ID | disable ID | tick | run-now ID',
-    delivery: 'delivery list | retry-due | retry INVOCATION_ID',
+const commands: Readonly<Record<string, string>> = {
+  init: 'init [NEW_DIRECTORY]                Create an editable orders workflow and a project config',
+  skill: 'skill install                       Install the packaged workflow-builder Skill in this project',
+  demo: 'demo                                Run the bundled orders example',
+  search: 'search [query] [--limit N] [--after ID] [--compact]',
+  describe: 'describe ID@REV [--view summary|schema|template]',
+  validate: 'validate TEMPLATE|ID@REV [--input FILE | --input-json JSON] [--strict]',
+  draft: 'draft get ID [--view summary|template] | draft put TEMPLATE [--expected REV]',
+  diff: 'diff ID TEMPLATE',
+  publish: 'publish ID --expected DRAFT_REV',
+  nodes: 'nodes search [query] [--limit N]',
+  run: 'run ID@REV [--input FILE | --input-json JSON] [--detach] [--idempotency-key KEY]',
+  runs: 'runs [--workflow ID] [--query TEXT] [--status STATUS] [--revision REV] [--origin TYPE] [--from TIME_MS] [--through TIME_MS] [--limit N | --latest] [--after CURSOR] [--format json|table]',
+  'run-get': 'run-get (RUN_ID | --idempotency-key KEY) [--compact]',
+  trace: 'trace RUN_ID or trace --latest [--workflow ID] [--view summary|events] [--after SEQ] [--events | --follow | --all | --stats] [--limit N] [--format json|jsonl] [--output FILE]',
+  'verify-log': 'verify-log FILE                     Check a Journal export and its checkpoint sequence',
+  evidence: 'evidence RUN_ID [--output FILE] [--redact FIELD,FIELD] [--artifacts]',
+  'verify-evidence': 'verify-evidence FILE          Check an evidence bundle checksum',
+  case: 'case from-run RUN_ID [--output FILE] [--redact FIELD,FIELD] | case compare CASE_OR_DIR --base TEMPLATE_OR_REF --candidate TEMPLATE_OR_REF [--output FILE] [--review]',
+  replay: 'replay RUN_ID [--mode inspect|recorded|live] [--yes]',
+  resume: 'resume RUN_ID [--resolutions FILE]',
+  cancel: 'cancel RUN_ID [--reason TEXT]',
+  doctor: 'doctor                              Show the active database, config and authority',
+  backup: 'backup FILE                         Create a consistent SQLite snapshot',
+  'backup-verify': 'backup-verify FILE                  Check the integrity of a SQLite snapshot',
+  restore: 'restore SNAPSHOT --db NEW_DATABASE  Restore into a fresh SQLite file',
+  archive: 'archive --before TIME_MS [--limit N] [--apply --output SNAPSHOT]',
+  worker: 'worker --once [--worker-id ID] [--lease-ms N]',
+  schedule: 'schedule list [--limit N] | status ID | publish ID --workflow ID@REV --cron EXPR --timezone TZ [--expected REV] [--input FILE | --input-json JSON] [--misfire POLICY] [--overlap POLICY] [--day-match MODE] [--delivery REF] | enable ID --expected REV | disable ID --expected REV | tick [--limit N] | run-now ID',
+  delivery: 'delivery list [--limit N] | retry-due [--limit N] | retry INVOCATION_ID',
+}
+
+function commandHelp(command?: string) {
+  if (command !== undefined && !Object.hasOwn(commands, command)) invalid('unknown help command')
+  const entries = Object.entries(commands).filter(([name]) => !command || name === command)
+  return {
+    globalOptions: GLOBAL_VALUE_OPTIONS,
+    commands: Object.fromEntries(entries.map(([name, syntax]) => [name, {
+      syntax, options: [...new Set(syntax.match(/--[a-z-]+/g) ?? [])],
+    }])),
   }
-  const entries = command === undefined || commands[command] === undefined ? Object.values(commands) : [commands[command]!]
+}
+
+function usage(command?: string): string {
+  const entries = command === undefined || !Object.hasOwn(commands, command) ? Object.values(commands) : [commands[command]!]
   return ['Usage: adw <command> [options]', ...entries.map(entry => `  ${entry}`),
     'Global options: --db PATH --authority REF --host MODULE --config FILE',
+    'Machine-readable help: adw help [command] --json',
   ].join('\n')
 }

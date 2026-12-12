@@ -39,6 +39,11 @@ describe('workflow MCP transports', () => {
       ])
       const search = await client.callTool({ name: 'workflow_search', arguments: { query: 'Tool' } })
       expect(search.structuredContent).toMatchObject({ items: [{ ref: 'tool-flow@1' }] })
+      const invalid = await client.callTool({ name: 'workflow_describe', arguments: { ref: 'tool-flow@1', inputs: {}, view: 'validation' } })
+      expect(invalid.structuredContent).toMatchObject({ valid: false, hints: expect.any(Array) })
+      const missing = await client.callTool({ name: 'workflow_run_get', arguments: { idempotencyKey: 'never-launched' } })
+      expect(missing.isError).toBe(true)
+      expect(missing.structuredContent).toMatchObject({ code: 'WORKFLOW_RUN_NOT_FOUND', hints: expect.any(Array) })
       const run = await client.callTool({ name: 'workflow_run', arguments: { ref: 'tool-flow@1', inputs: { message: 'protocol' } } })
       expect(run.structuredContent).toMatchObject({ status: 'completed', outputs: { answer: 'protocol' } })
     } finally {
@@ -81,7 +86,7 @@ describe('workflow MCP transports', () => {
     runCli(root, 'init', project)
     runCli(project, 'draft', 'put', 'workflow.json')
     runCli(project, 'publish', 'orders', '--expected', '1')
-    const previous = runCli(project, 'run', 'orders@1', '--input', 'input.json').data
+    const previous = runCli(project, 'run', 'orders@1', '--input', 'input.json', '--idempotency-key', 'cli-order').data
     const configPath = join(project, '.agent-dag-workflow.json')
     const outside = join(root, 'outside')
     mkdirSync(outside)
@@ -95,7 +100,7 @@ describe('workflow MCP transports', () => {
     try {
       const search = await client.callTool({ name: 'workflow_search', arguments: { query: 'orders' } })
       expect(search.structuredContent).toMatchObject({ items: [{ ref: 'orders@1' }] })
-      const before = await client.callTool({ name: 'workflow_run_get', arguments: { runId: previous.runId } })
+      const before = await client.callTool({ name: 'workflow_run_get', arguments: { idempotencyKey: 'cli-order', compact: true } })
       expect(before.structuredContent).toMatchObject({ runId: previous.runId, status: 'completed', outputs: { total: 100 } })
       const run = await client.callTool({ name: 'workflow_run', arguments: { ref: 'orders@1', inputs: { customer: 'shared workspace', orders: [] } } })
       const runId = (run.structuredContent as { readonly runId?: unknown } | undefined)?.runId
