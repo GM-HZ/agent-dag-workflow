@@ -64,6 +64,25 @@ export function registerWorkflowAuthoring(rawContext: Context): () => void {
 
 export function workflowToolDefinitions(ctx: Context): readonly DshWorkflowToolDefinition[] {
   return [
+    tool('workflow_search', 'Find latest published workflows. Use 1-2 keywords, all must match across id, name and description. Excludes drafts.', {
+      query: { type: 'string', maxLength: 256 },
+      limit: { type: 'integer', minimum: 1, maximum: 50 },
+      after: { type: 'string', maxLength: 256 },
+    }, async args => {
+      if (!ctx.workflowTemplates.search) throw new WorkflowAccessError('WORKFLOW_CATALOG_ERROR', 'Published search unavailable')
+      const { query, after, limit } = objectArgs(args)
+      const page = await ctx.workflowTemplates.search({
+        ...(query === undefined || query === '' ? {} : { query: stringArg(args, 'query') }),
+        ...(after === undefined ? {} : { after: stringArg(args, 'after') }),
+        ...(limit === undefined ? {} : { limit: integerArg(args, 'limit') }),
+      })
+      return snapshotJsonValue({
+        items: page.items.map(({ id, revision, name, description }) => ({
+          id, revision, name, ...(description === undefined ? {} : { description }),
+        })),
+        ...(page.nextAfter === undefined ? {} : { nextAfter: page.nextAfter }),
+      })
+    }, true),
     tool('workflow_nodes_list', 'List exact workflow NodeDefinitions, pure script runtimes, and DSH Tools visible in the calling Agent scope.', {}, async (_args, execution) => {
       const agentCapabilities = currentAgentCapabilities((ctx as AuthoringContext).subagents)
       return {

@@ -243,6 +243,7 @@ CLI 提供简写 `adw` 和完整命令 `agent-workflow`，二者完全等价。�
 adw validate examples/script-transform.workflow.json
 adw validate examples/script-transform.workflow.json --input examples/inputs/script-transform.json
 adw draft put examples/script-transform.workflow.json --db workflows.db
+adw draft test script-transform-demo --expected 1 --input examples/inputs/script-transform.json --db workflows.db
 adw publish script-transform-demo --expected 1 --db workflows.db
 adw help validate --json
 adw search "transform" --compact --db workflows.db
@@ -276,7 +277,7 @@ Host 不需要 Provider 层。最小 Tool Adapter、加载时契约校验、Auth
 
 具备终端能力的 Codex 类 Agent 默认使用仓库内的 `workflow-builder` Skill 和 CLI。Skill 只在 Workflow 任务命中时加载，不包含执行逻辑。Codex Plugin 位于 `integrations/codex/agent-dag-workflow`，已按官方 manifest 结构打包同一 Skill。
 
-从 npm 安装包后，在项目根目录运行 `npm exec --no -- adw skill install`。下一次从该项目打开 Codex，即可使用项目的 Skill 和本地 CLI。 [Codex 快速开始](docs/guide/codex.md)
+从 npm 安装包后，在项目根目录运行 `npm exec --no -- adw skill install`。使用 `adw skill status` 查看本地状态，升级项目依赖后用 `adw skill update` 同步包内 Skill 并备份旧目录。下一次从该项目打开 Codex，即可使用项目的 Skill 和本地 CLI。 [Codex 快速开始](docs/guide/codex.md)
 
 从源码安装 Codex Plugin 时，把该目录作为一个本地 marketplace；安装后新建会话即可按需发现 Skill，且不会常驻启动 MCP：
 

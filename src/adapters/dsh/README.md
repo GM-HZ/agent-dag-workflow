@@ -9,7 +9,7 @@
 - `ctx.workflowRuns`：默认内存 Run Store 实现；生产环境可替换为 SQLite 实现。
 - `ctx.dagWorkflowEngine`：holder-owned DAG run 服务。
 - `dag-workflow/event`：供 Host/UI 观察的实时运行事件。
-- 十一个 `workflow_*` authoring tools 与 model/user 均可调用的 bundled `workflow-builder` Skill。
+- 十二个 `workflow_*` authoring tools 与 model/user 均可调用的 bundled `workflow-builder` Skill。
 
 ## 装配
 
@@ -44,7 +44,7 @@ await ctx.plugin(DagWorkflow, {
 
 `workflow.call@1` 与 `core.foreach@1` 还会读取 `ctx.workflowTemplates` 中的精确 published revision。每个 child 是同一 `ctx.workflowRuns` 中的确定性 run；子流程暂停时父流程进入 `paused/needs_attention`，不会把未知副作用误报成普通失败。
 
-Authoring tools 包括 `workflow_nodes_list`、`workflow_draft_create/import/read/update/validate`、`workflow_validate`、`workflow_diff`、`workflow_publish`、`workflow_run`、`workflow_run_get`。已发布流程可用 `workflow_validate({id, revision, inputs})` 检查当前 Agent 的执行条件。运行时可传入 `idempotencyKey`，丢失响应后可在原身份下调用 `workflow_run_get`，传入该键或 `runId` 之一。默认身份绑定当前 Agent，跨会话查询需要稳定的 recovery 身份映射。`workflow_draft_import` 接收完整 `templateJson`，适合大型模板；更新时仍要求 draft revision CAS。它们作为普通 DSH tools 重新经过 scope、guard、approval 与 observer policy；published run 必须指定精确 revision。Skill 只引导调用这些工具，不自行读写 Catalog。
+Authoring tools 包括 `workflow_search`、`workflow_nodes_list`、`workflow_draft_create/import/read/update/validate`、`workflow_validate`、`workflow_diff`、`workflow_publish`、`workflow_run`、`workflow_run_get`。已发布流程可用 `workflow_validate({id, revision, inputs})` 检查当前 Agent 的执行条件。运行时可传入 `idempotencyKey`，丢失响应后可在原身份下调用 `workflow_run_get`，传入该键或 `runId` 之一。默认身份绑定当前 Agent，跨会话查询需要稳定的 recovery 身份映射。`workflow_draft_import` 接收完整 `templateJson`，适合大型模板；更新时仍要求 draft revision CAS。它们作为普通 DSH tools 重新经过 scope、guard、approval 与 observer policy；published run 必须指定精确 revision。Skill 只引导调用这些工具，不自行读写 Catalog。
 
 `workflow_nodes_list` 同时返回 `scriptRuntimes`、当前 DSH Agent 的结构化输出能力/Schema 方言、节点 `dependencyKinds` 和可由默认配置推导的 `defaultRequirements`。模板不选择 Agent 实现。第三方插件可调用 `ctx.workflowScripts.register()` 增加确定性业务语言；`core.script@1` 在编译期解析精确 `language@version` 并执行 runtime 的语义校验。Runtime 只负责纯 JSON 变换，任何 I/O 或 secret 访问仍由普通 DSH 节点承担。
 

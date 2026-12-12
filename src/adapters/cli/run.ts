@@ -18,7 +18,7 @@ import { verifyWorkflowJournal, writeWorkflowLines } from './files.js'
 import { copyWorkflowDatabase, inspectWorkflowDatabase } from './storage.js'
 import { caseFromRun, compareWorkflowCase, readWorkflowCase, reviewWorkflowComparison, type WorkflowCaseClassification, type WorkflowCaseComparison } from './regression.js'
 import { runPersonalScheduleCommand, runPersonalWorker } from './schedule.js'
-import { installProjectWorkflowSkill } from './skill.js'
+import { manageProjectWorkflowSkill } from './skill.js'
 import { createTraceStats } from './trace-stats.js'
 import { workflowCliExitCode, workflowCliFailure, workflowCliRunHints, workflowCliSuccess } from './protocol.js'
 import { initWorkflowWorkspace, readBundledOrdersExample, resolveWorkflowCliOptions, type ResolvedWorkflowCliOptions } from './workspace.js'
@@ -57,7 +57,7 @@ export async function runWorkflowCli(
       return 0
     }
     if (argv[0] === 'skill') {
-      const result = await installProjectWorkflowSkill()
+      const result = await manageProjectWorkflowSkill(positional(args, 0)!, hasFlag(args, '--backup'))
       io.stdout(JSON.stringify(workflowCliSuccess(command, Date.now() - startedAt, result)))
       return 0
     }
@@ -281,14 +281,43 @@ async function readAuthorizedRun(application: WorkflowCliApplication, runId: str
   return record
 }
 
+async function caseFromHistory(application: WorkflowCliApplication, args: readonly string[], context: AgentAccessContext, io: WorkflowCliIo) {
+  const workflow = option(args, '--workflow')
+  const runId = workflow === undefined ? requiredPositional(args, 1, 'case from-run requires a Run ID')
+    : (await application.access.listRuns({ templateId: workflow, status: 'failed', limit: 1 }, context)).items[0]?.runId
+  if (runId === undefined) throw new WorkflowAccessError('WORKFLOW_RUN_NOT_FOUND', 'No visible failed run for this workflow')
+  const record = await readAuthorizedRun(application, runId, context)
+  const candidateArg = option(args, '--candidate')
+  const expectedArg = option(args, '--expect-outputs')
+  if (candidateArg !== undefined && record.checkpoint.status === 'failed' && expectedArg === undefined) {
+    invalid('Comparing a failed run requires --expect-outputs FILE with the intended successful outputs')
+  }
+  const expected = expectedArg === undefined ? undefined : await readJsonObjectSource(expectedArg, io)
+  const sample = caseFromRun(record, application.nodes, redactFieldNames(args), expected)
+  const output = option(args, '--output')
+  if (candidateArg === undefined) {
+    return output === undefined ? success(sample) : success({ runId, path: await writeJsonFile(output, sample) })
+  }
+  const candidate = await resolveCaseTemplate(candidateArg, application, io)
+  const comparison = await compareWorkflowCase(readWorkflowCase(sample), record.template, candidate, {
+    registry: application.nodes, ...(context.signal === undefined ? {} : { signal: context.signal }),
+  })
+  const { classification, baseline } = comparison
+  const passed = classification === 'passed' || classification === 'expected-correction'
+  const failure = record.events.findLast(event => event.type === 'node.failed')
+  const data = {
+    runId, passed, classification, baselineHash: record.semanticHash, candidateHash: materializeWorkflowTemplate(candidate).semanticHash,
+    ...(failure?.type === 'node.failed' ? { failedNode: failure.nodeId, ...(failure.errorCode === undefined ? {} : { errorCode: failure.errorCode }), seq: failure.seq } : {}),
+    baselineChecks: baseline.checks, candidateChecks: comparison.candidate.checks,
+    ...(output === undefined ? {} : { path: await writeJsonFile(output, sample) }),
+  }
+  return { data: snapshotJsonObject(data), exitCode: passed ? 0 : 5 }
+}
+
 async function regressionCommand(application: WorkflowCliApplication, args: readonly string[], context: AgentAccessContext, io: WorkflowCliIo) {
   const kind = positional(args, 0)
-  const source = requiredPositional(args, 1, 'case requires a Run ID, file or directory')
-  if (kind === 'from-run') {
-    const sample = caseFromRun(await readAuthorizedRun(application, source, context), application.nodes, redactFieldNames(args))
-    const output = option(args, '--output')
-    return output === undefined ? success(sample) : success({ path: await writeJsonFile(output, sample) })
-  }
+  if (kind === 'from-run') return caseFromHistory(application, args, context, io)
+  const source = requiredPositional(args, 1, 'case compare requires a file or directory')
   const baseArg = option(args, '--base')
   const candidateArg = option(args, '--candidate')
   if (baseArg === undefined || candidateArg === undefined) invalid('case compare requires --base and --candidate')
@@ -553,8 +582,16 @@ function readHistoryCursor(value: string | undefined): WorkflowRunHistoryCursor 
   return { updatedAt, runId }
 }
 
-async function draftCommand(access: WorkflowAgentAccessApi, args: readonly string[], context: AgentAccessContext, io: WorkflowCliIo) {
+async function draftCommand(access: WorkflowCliApplication['access'], args: readonly string[], context: AgentAccessContext, io: WorkflowCliIo) {
   const subcommand = positional(args, 0)
+  if (subcommand === 'test') {
+    return workflowResult(await access.testDraft({
+      id: requiredPositional(args, 1, 'draft test requires an id'),
+      expectedRevision: requiredInteger(args, '--expected'),
+      inputs: await readInputs('draft test', args, io) ?? {},
+      allowLive: hasFlag(args, '--allow-live'),
+    }, context))
+  }
   if (subcommand === 'get') {
     const view = option(args, '--view') ?? 'template'
     if (view !== 'summary' && view !== 'template') invalid('draft get --view must be summary or template')
@@ -564,7 +601,7 @@ async function draftCommand(access: WorkflowAgentAccessApi, args: readonly strin
     const template = await readTemplateSource(requiredPositional(args, 1, 'draft put requires template file or -'), io)
     return success(await access.putDraft(template, context, optionalInteger(args, '--expected')))
   }
-  invalid('draft requires get or put subcommand')
+  invalid('draft requires get, put or test subcommand')
 }
 
 async function readTemplateSource(path: string, io: WorkflowCliIo) {
@@ -572,7 +609,7 @@ async function readTemplateSource(path: string, io: WorkflowCliIo) {
   catch (error: unknown) { invalid(`template must be valid WorkflowTemplate JSON/YAML: ${renderError(error)}`) }
 }
 
-async function readInputs(command: 'run' | 'validate', args: readonly string[], io: WorkflowCliIo): Promise<JsonObject | undefined> {
+async function readInputs(command: 'run' | 'validate' | 'draft test', args: readonly string[], io: WorkflowCliIo): Promise<JsonObject | undefined> {
   const inputFile = option(args, '--input')
   const inputJson = option(args, '--input-json')
   if (inputFile !== undefined && inputJson !== undefined) invalid(`${command} accepts only one of --input or --input-json`)
@@ -619,8 +656,11 @@ function validateCommandArguments(command: string | undefined, args: readonly st
       return
     }
     case 'skill': {
-      const [action] = assertArguments(args, [], [], 1, 1)
-      if (action !== 'install' || GLOBAL_VALUE_OPTIONS.some(flag => args.includes(flag))) invalid('skill accepts only the install subcommand')
+      const [action] = assertArguments(args, [], ['--backup'], 1, 1)
+      if (!['install', 'status', 'update'].includes(action!) || GLOBAL_VALUE_OPTIONS.some(flag => args.includes(flag))) {
+        invalid('skill accepts install, status or update without database options')
+      }
+      if (action !== 'update' && hasFlag(args, '--backup')) invalid('--backup requires skill update')
       return
     }
     case 'demo': assertArguments(args, [], [], 0, 0); return
@@ -649,9 +689,13 @@ function validateCommandArguments(command: string | undefined, args: readonly st
     case 'verify-evidence': assertArguments(args, [], [], 1, 1); return
     case 'evidence': assertArguments(args, ['--redact', '--output'], ['--artifacts'], 1, 1); return
     case 'case': {
-      const positionals = assertArguments(args, ['--redact', '--output', '--base', '--candidate'], ['--review'], 2, 2)
-      if (positionals[0] === 'from-run') assertArguments(args, ['--redact', '--output'], [], 2, 2)
-      else if (positionals[0] === 'compare') assertArguments(args, ['--base', '--candidate', '--output'], ['--review'], 2, 2)
+      if (positional(args, 0) === 'from-run') {
+        const latest = hasFlag(args, '--latest-failed')
+        const count = latest ? 1 : 2
+        assertArguments(args, ['--redact', '--output', '--candidate', '--expect-outputs', ...(latest ? ['--workflow'] : [])], ['--latest-failed'], count, count)
+        if (latest && !option(args, '--workflow')) invalid('--latest-failed requires --workflow ID')
+        if (option(args, '--expect-outputs') === '-' && option(args, '--candidate') === '-') invalid('Cannot read both candidate and expectations from stdin')
+      } else if (positional(args, 0) === 'compare') assertArguments(args, ['--base', '--candidate', '--output'], ['--review'], 2, 2)
       else invalid('case requires from-run or compare subcommand')
       return
     }
@@ -665,10 +709,15 @@ function validateCommandArguments(command: string | undefined, args: readonly st
     }
     case 'validate': assertArguments(args, ['--input', '--input-json'], ['--strict'], 1, 1); return
     case 'draft': {
+      if (positional(args, 0) === 'test') {
+        assertArguments(args, ['--expected', '--input', '--input-json'], ['--allow-live'], 2, 2)
+        requiredInteger(args, '--expected')
+        return
+      }
       const positionals = assertArguments(args, ['--view', '--expected'], [], 2, 2)
       if (positionals[0] === 'get') assertArguments(args, ['--view'], [], 2, 2)
       else if (positionals[0] === 'put') assertArguments(args, ['--expected'], [], 2, 2)
-      else invalid('draft requires get or put subcommand')
+      else invalid('draft requires get, put or test subcommand')
       return
     }
     case 'diff': assertArguments(args, [], [], 2, 2); return
@@ -742,7 +791,7 @@ function hasFlag(args: readonly string[], name: string): boolean { return args.i
 
 function positional(args: readonly string[], index: number): string | undefined {
   const values: string[] = []
-  const flags = new Set(['--compact', '--detach', '--follow', '--events', '--all', '--once', '--strict', '--latest', '--apply', '--artifacts', '--yes', '--review'])
+  const flags = new Set(['--backup', '--latest-failed', '--allow-live', '--compact', '--detach', '--follow', '--events', '--all', '--once', '--strict', '--latest', '--apply', '--artifacts', '--yes', '--review'])
   for (let offset = 0; offset < args.length; offset++) {
     const value = args[offset]!
     if (value.startsWith('--')) { if (!flags.has(value)) offset++; continue }
@@ -796,12 +845,12 @@ function invalid(message: string): never { throw new WorkflowAccessError('WORKFL
 function renderError(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 const commands: Readonly<Record<string, string>> = {
   init: 'init [NEW_DIRECTORY]                Create an editable orders workflow and a project config',
-  skill: 'skill install                       Install the packaged workflow-builder Skill in this project',
+  skill: 'skill install | skill status | skill update [--backup]    Manage the project workflow-builder Skill',
   demo: 'demo                                Run the bundled orders example',
   search: 'search [query] [--limit N] [--after ID] [--compact]',
   describe: 'describe ID@REV [--view summary|schema|template]',
   validate: 'validate TEMPLATE|ID@REV [--input FILE | --input-json JSON] [--strict]',
-  draft: 'draft get ID [--view summary|template] | draft put TEMPLATE [--expected REV]',
+  draft: 'draft get ID [--view summary|template] | draft put TEMPLATE [--expected REV] | draft test ID --expected REV [--input FILE | --input-json JSON] [--allow-live]',
   diff: 'diff ID TEMPLATE',
   publish: 'publish ID --expected DRAFT_REV',
   nodes: 'nodes search [query] [--limit N]',
@@ -812,7 +861,7 @@ const commands: Readonly<Record<string, string>> = {
   'verify-log': 'verify-log FILE                     Check a Journal export and its checkpoint sequence',
   evidence: 'evidence RUN_ID [--output FILE] [--redact FIELD,FIELD] [--artifacts]',
   'verify-evidence': 'verify-evidence FILE          Check an evidence bundle checksum',
-  case: 'case from-run RUN_ID [--output FILE] [--redact FIELD,FIELD] | case compare CASE_OR_DIR --base TEMPLATE_OR_REF --candidate TEMPLATE_OR_REF [--output FILE] [--review]',
+  case: 'case from-run (RUN_ID | --latest-failed --workflow ID) [--expect-outputs FILE] [--candidate TEMPLATE_OR_REF] [--output FILE] [--redact FIELD,FIELD] | case compare CASE_OR_DIR --base TEMPLATE_OR_REF --candidate TEMPLATE_OR_REF [--output FILE] [--review]',
   replay: 'replay RUN_ID [--mode inspect|recorded|live] [--yes]',
   resume: 'resume RUN_ID [--resolutions FILE]',
   cancel: 'cancel RUN_ID [--reason TEXT]',

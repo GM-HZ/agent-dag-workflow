@@ -447,6 +447,7 @@ describe('DSH Cordis plugin', () => {
       'workflow_publish',
       'workflow_run',
       'workflow_run_get',
+      'workflow_search',
       'workflow_validate',
     ])
     const skill = ctx.skills.definitions.get('workflow-builder')!
@@ -850,6 +851,9 @@ describe('DSH Cordis plugin', () => {
     expect(await call('workflow_diff', { id: 'tool-authored', candidate: importedTemplate })).toMatchObject({ semanticChanged: false })
     const published = await call('workflow_publish', { id: 'tool-authored', expectedRevision: 3 })
     expect(published).toMatchObject({ id: 'tool-authored', revision: 1 })
+    expect(await call('workflow_search', { query: 'imported authored' })).toMatchObject({
+      items: [{ id: 'tool-authored', revision: 1, name: 'Imported JSON template' }],
+    })
     const target = { id: 'tool-authored', revision: 1 }
     expect(await call('workflow_validate', { ...target, inputs: {} })).toMatchObject({ ref: 'tool-authored@1', valid: false, hints: expect.any(Array) })
     const key = { idempotencyKey: 'dsh-test' }

@@ -12,6 +12,8 @@ import type {
   WorkflowDescription,
   WorkflowDescribeRequest,
   WorkflowDraftProjection,
+  WorkflowDraftTestRequest,
+  WorkflowDraftTestResult,
   WorkflowNodeSearchRequest,
   WorkflowNodeSearchResult,
   WorkflowPublishedProjection,
@@ -102,6 +104,43 @@ export class WorkflowAgentAccess implements WorkflowAgentAccessApi {
         ...(result.status === 'completed' ? { outputs: result.outputs } : { error: result.error }),
         ...('needsAttention' in result && result.needsAttention !== undefined ? { needsAttention: result.needsAttention } : {}),
       }) as unknown as WorkflowAgentRunResult
+    } catch (error: unknown) { throw normalizeWorkflowAccessError(error) }
+  }
+
+  async testDraft(request: WorkflowDraftTestRequest, context: AgentAccessContext): Promise<WorkflowDraftTestResult> {
+    try {
+      const { id, expectedRevision: expected, allowLive } = request
+      const inputs = snapshotJsonObject(request.inputs)
+      const draft = await this.getDraft(id, context)
+      if (draft.revision !== expected) {
+        throw new WorkflowAccessError('WORKFLOW_REVISION_CONFLICT', `Expected draft ${expected}, found ${draft.revision}`)
+      }
+      const template = draft.template
+      if (!template) throw new WorkflowAccessError('WORKFLOW_NOT_FOUND', 'Draft template unavailable')
+      const effects = new Map((await this.runtime.listNodes()).map(node => [node.uses, node.effects]))
+      const external = template.spec.nodes.filter(node => effects.get(node.uses) !== 'deterministic')
+      if (external.length && allowLive !== true) {
+        throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID',
+          `Draft contains external nodes (${external.map(node => node.id).join(', ')}). Use --allow-live only for an authorized live test.`)
+      }
+      const { diagnostics } = await this.validate(template, context, inputs)
+      if (diagnostics.some(item => item.severity === 'error')) {
+        throw new WorkflowAccessError('WORKFLOW_VALIDATION_FAILED', 'Draft is not ready for this input', { diagnostics })
+      }
+      // Launch the exact validated snapshot, even if another writer replaces the draft.
+      await this.#authorize({ operation: 'run', context, workflowId: id })
+      const handle = await this.runtime.launch({
+        target: { type: 'inline', template }, inputs, authorityRef: context.authorityRef, authority: context.authority,
+        origin: { ...context.origin, sourceRef: `draft:${id}@${draft.revision}` },
+        ...(context.signal === undefined ? {} : { interruptionSignal: context.signal }),
+      })
+      const result = await handle.result
+      return {
+        id, draftRevision: draft.revision, semanticHash: draft.semanticHash, diagnostics,
+        runId: result.runId, status: result.status,
+        ...(result.status === 'completed' ? { outputs: result.outputs } : result.error === undefined ? {} : { error: result.error }),
+        ...('needsAttention' in result && result.needsAttention !== undefined ? { needsAttention: result.needsAttention } : {}),
+      }
     } catch (error: unknown) { throw normalizeWorkflowAccessError(error) }
   }
 

@@ -21,30 +21,30 @@ adw run personal-order-normalization@1 --input "$example/inputs-no-approved.json
 ```bash
 adw trace FAILED_RUN_ID --all --output "$run_dir/failed.jsonl" --db "$db"
 adw verify-log "$run_dir/failed.jsonl"
-adw case from-run FAILED_RUN_ID --output "$run_dir/cases/no-approved.json" --db "$db"
 
-adw run personal-order-normalization@1 --input "$example/inputs-approved.json" --db "$db"
-adw case from-run COMPLETED_RUN_ID --output "$run_dir/cases/approved.json" --db "$db"
-```
-
-打开 `no-approved.json`，将原有 `expected` 完整复制到同级 `baselineExpected`。原有 `expected` 改为以下内容，表示候选应修复这个失败。正常订单的 `approved.json` 使用原样本。
-
-```json
+# 写入完整的预期输出，保留原始失败断言
+cat > "$run_dir/expected.json" <<'JSON'
 {
-  "status": "completed",
-  "requiredNodes": ["start", "normalize", "end"],
-  "outputs": {
-    "customer": "ACME",
-    "orderCount": 2,
-    "total": 30,
-    "approvedIds": [],
-    "summary": "acme / 2 orders",
-    "approvedAverage": null
-  }
+  "customer": "ACME",
+  "orderCount": 2,
+  "total": 30,
+  "approvedIds": [],
+  "summary": "acme / 2 orders",
+  "approvedAverage": null
 }
+JSON
+adw case from-run --latest-failed --workflow personal-order-normalization \
+  --expect-outputs "$run_dir/expected.json" --candidate "$example/candidate.workflow.json" \
+  --output "$run_dir/cases/no-approved.json" --db "$db"
 ```
+
+这一步用当前身份下最近一次失败运行的模板做基线，离线检查候选并保存样本。确认返回的 `runId`、`failedNode` 和 `classification`。如果有多次失败，要精确复现某次运行，可把 `--latest-failed --workflow personal-order-normalization` 替换为对应的 Run ID。样本中 `baselineExpected` 保留原始失败断言，`expected` 指定修复后应完成并返回的结果。
+
+再跑一笔有获批订单的正常样本，将返回的 Run ID 填入 `COMPLETED_RUN_ID`，一起比较。
 
 ```bash
+adw run personal-order-normalization@1 --input "$example/inputs-approved.json" --db "$db"
+adw case from-run COMPLETED_RUN_ID --output "$run_dir/cases/approved.json" --db "$db"
 adw case compare "$run_dir/cases" \
   --base personal-order-normalization@1 \
   --candidate "$example/candidate.workflow.json" \

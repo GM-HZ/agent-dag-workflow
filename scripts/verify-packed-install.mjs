@@ -111,6 +111,8 @@ try {
   const inputFile = join(project, 'input.json')
   command(process.execPath, [cliPath, 'validate', workflowFile, '--input', inputFile, '--strict'], child)
   command(process.execPath, [cliPath, 'draft', 'put', workflowFile], child)
+  const trial = JSON.parse(command(process.execPath, [cliPath, 'draft', 'test', 'orders', '--expected', '1', '--input', inputFile], child))
+  if (trial.data?.draftRevision !== 1 || trial.data.outputs?.total !== 100) throw new Error('packed CLI could not test the starter draft')
   command(process.execPath, [cliPath, 'publish', 'orders', '--expected', '1'], child)
   const orderRun = JSON.parse(command(process.execPath, [cliPath, 'run', 'orders@1', '--input', inputFile], child))
   if (orderRun.data?.status !== 'completed' || orderRun.data.outputs.total !== 100) throw new Error('packed CLI orders starter did not complete')
@@ -120,6 +122,10 @@ try {
   const skillPath = join(project, '.agents', 'skills', 'workflow-builder', 'SKILL.md')
   if (installedSkill.data?.created !== true || (await realpath(installedSkill.data.path)) !== await realpath(skillPath)) {
     throw new Error('packed CLI could not install the project Skill')
+  }
+  const status = JSON.parse(command(process.execPath, [cliPath, 'skill', 'status'], project))
+  if (status.data?.state !== 'current' || status.data.installedVersion !== packedManifest.version) {
+    throw new Error('installed Skill does not match the packed version')
   }
   const skillDirectory = join('skills', 'workflow-builder')
   const packedSkill = join(packageDirectory, skillDirectory)

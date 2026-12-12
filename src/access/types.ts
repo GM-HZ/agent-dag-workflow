@@ -89,6 +89,19 @@ export interface WorkflowAgentRunRequest {
   readonly idempotencyKey?: string
 }
 
+export interface WorkflowDraftTestRequest {
+  readonly id: string
+  readonly expectedRevision: number
+  readonly inputs: JsonObject
+  readonly allowLive?: boolean
+}
+
+export type WorkflowDraftTestResult = Exclude<WorkflowAgentRunResult, { status: 'accepted' }> & WorkflowValidationResult & {
+  readonly id: string
+  readonly draftRevision: number
+  readonly semanticHash: string
+}
+
 export type WorkflowAgentRunResult =
   | { readonly runId: string; readonly status: 'accepted' }
   | {
@@ -188,6 +201,7 @@ export interface WorkflowAgentAccessApi {
   search(request: WorkflowSearchRequest, context: AgentAccessContext): Promise<WorkflowSearchResult>
   describe(request: WorkflowDescribeRequest, context: AgentAccessContext): Promise<WorkflowDescription>
   run(request: WorkflowAgentRunRequest, context: AgentAccessContext): Promise<WorkflowAgentRunResult>
+  testDraft?(request: WorkflowDraftTestRequest, context: AgentAccessContext): Promise<WorkflowDraftTestResult>
   getRunByKey?(key: string, context: AgentAccessContext): Promise<WorkflowRunProjection>
   getRun(runId: string, context: AgentAccessContext): Promise<WorkflowRunProjection>
   listRuns?(request: WorkflowRunHistoryRequest, context: AgentAccessContext): Promise<WorkflowRunHistoryProjection>

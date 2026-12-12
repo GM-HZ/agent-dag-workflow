@@ -105,6 +105,8 @@ describe('workflow template catalog', () => {
     await catalog.updateDraft(draft.id, draft.revision, template({ name: 'Unpublished draft name' }))
 
     expect(await catalog.search({ query: 'Unpublished' })).toEqual({ items: [] })
+    expect(await catalog.search({ query: 'TEST   name' })).toMatchObject({ items: [{ ref: 'catalog-test@1' }] })
+    expect(await catalog.search({ query: 'TEST absent' })).toEqual({ items: [] })
     expect(await catalog.search({ query: 'Published', limit: 1 })).toMatchObject({
       items: [{ ref: 'catalog-test@1', name: 'Published catalog name' }],
     })
