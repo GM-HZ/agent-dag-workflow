@@ -38,7 +38,7 @@ const UNSAFE_KEYS = new Set(['__proto__', 'prototype', 'constructor'])
 const BUILTINS = new Set([
   'len', 'upper', 'lower', 'trim', 'join', 'split', 'concat', 'slice',
   'coalesce', 'string', 'number', 'boolean', 'keys', 'values', 'get', 'has',
-  'sum', 'min', 'max', 'unique', 'sort', 'sortBy', 'withIndex', 'joinBy', 'mapGet', 'filterEq', 'json',
+  'sum', 'sumDecimal', 'min', 'max', 'unique', 'sort', 'sortBy', 'withIndex', 'joinBy', 'mapGet', 'filterEq', 'json',
   'parseJson', 'format',
 ])
 
@@ -411,6 +411,24 @@ function callBuiltin(name: string, args: readonly JsonValue[], budget: { remaini
       arity(name, args, 2, 2)
       return getPath(args[0]!, args[1]!, MISSING) !== MISSING
     }
+    case 'sumDecimal': {
+      arity(name, args, 2, 2)
+      const values = requireArray(args[0], name)
+      const scale = requireNumber(args[1], name)
+      if (!Number.isInteger(scale) || scale < 0 || scale > 6) {
+        throw new WorkflowExpressionExecutionError('sumDecimal scale must be an integer from 0 to 6')
+      }
+      let total = 0n
+      for (const value of values) {
+        spend(budget, 1)
+        total += decimalUnits(requireNumber(value, name), scale)
+      }
+      const result = Number(total) / 10 ** scale
+      if (!Number.isSafeInteger(Number(total)) || decimalUnits(result, scale) !== total) {
+        throw new WorkflowExpressionExecutionError('sumDecimal total cannot be represented at the requested scale')
+      }
+      return result
+    }
     case 'sum': return requireNumberArrayArg(name, args).reduce((total, value) => finite(total + value, name), 0)
     case 'min': return Math.min(...nonEmptyNumbers(name, args))
     case 'max': return Math.max(...nonEmptyNumbers(name, args))
@@ -634,6 +652,20 @@ function joinIdentity(value: JsonValue | undefined, key: string): string {
   if (typeof value === 'number' && Number.isFinite(value)) return `number:${value}`
   throw new WorkflowExpressionExecutionError(`joinBy key ${key} must resolve to a string or number`)
 }
+// Convert canonical JSON decimals directly, without multiplying binary fractions or silently rounding.
+function decimalUnits(value: number, scale: number): bigint {
+  const [whole, fraction = ''] = String(value).split('.')
+  // Nonzero values printed in exponent notation are outside the supported range/scale.
+  if (String(value).includes('e') || fraction.length > scale) {
+    throw new WorkflowExpressionExecutionError('sumDecimal value exceeds the requested scale or supported range')
+  }
+  const units = BigInt(whole + fraction.padEnd(scale, '0'))
+  if (!Number.isSafeInteger(Number(units)) || Number(units) / 10 ** scale !== value) {
+    throw new WorkflowExpressionExecutionError('sumDecimal value cannot be represented in safe integer units')
+  }
+  return units
+}
+
 function finite(value: number, name: string): number {
   if (!Number.isFinite(value)) throw new WorkflowExpressionExecutionError(`${name} produced a non-finite number`)
   return value

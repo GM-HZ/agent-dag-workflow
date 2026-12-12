@@ -10,9 +10,27 @@ Validate the template and representative inputs. On CLI, `adw validate FILE --in
 
 Save through the Catalog. For an update, read the current draft, compare the candidate with it, and pass its CAS revision. CLI uses `adw draft get ID`, `adw diff ID FILE`, and `adw draft put FILE --expected REV`. MCP author profile uses `workflow_draft_get`, `workflow_diff`, and `workflow_draft_put`. DSH native uses `workflow_draft_read`, `workflow_diff`, and create, update or import as offered. After a conflict, reread and review the intervening change before updating.
 
-For a new CLI draft, use `adw draft put FILE` without an expected revision. When a trial is requested, run `adw draft test ID --expected REV --input INPUT` against the saved draft. This creates a real Run without publishing. Only add `--allow-live` for explicitly authorized external calls. Compare status and outputs with the example. For a DSH inline trial, read the saved draft and check its revision. Use the unchanged template with `workflow_validate({template, inputs})`, then `workflow_run({template, inputs})` only if valid and authorized. Report it as an inline run. If the chosen Host lacks draft trials, report validation only and do not publish as a workaround.
+For a new CLI draft, use `adw draft put FILE` without an expected revision. A requested trial validates inputs and starts a real Run without publishing. Check the receipt against the example. If validation fails, fix the reported field first.
+
+- DSH: save with `workflow_draft_create({template})` or update by revision. Use `workflow_draft_test({id, expectedRevision, inputs})` once per example. Use inline `workflow_run({template, inputs})` only for an unsaved file. If already tested inline, saving the same template needs no rerun. Use `workflow_run_get` for verification. No shell, database or package source inspection is needed.
+- CLI: `adw draft test ID --expected REV --input INPUT`. Identical trials reuse the existing Run ID under the same authority. Only use a new `--idempotency-key` (DSH `idempotencyKey`) for a deliberately new trial.
+- External trials require explicit authorization and `--allow-live` (DSH `allowLive: true`). If draft tests are unavailable, report validation only.
 
 Publish only on request or explicit confirmation. Pass the exact saved draft revision to `adw publish ID --expected REV` or the Host's publish tool. Finish with the ID, saved revision, validation findings, and material semantic changes.
+
+## JSON expressions for totals and averages
+
+Use `input` for the script's bound fields. The conditional `test ? yes : no` evaluates only the chosen branch. Empty matches yield an empty array. For amounts in yuan or dollars, use `sumDecimal(values, 2)` to add integer cents and return major units. It rejects excess fractional digits, non-numbers and unsafe ranges. Use `sum` for integer minor units. Check 0.1 plus 0.2 gives 0.3. Do not silently round averages without a business rule.
+
+```text
+{
+  totalCount: len(input.items),
+  approvedTotal: sumDecimal(mapGet(filterEq(input.items, "approved", true), "amount"), 2),
+  approvedIds: mapGet(filterEq(input.items, "approved", true), "id")
+}
+```
+
+For an empty average use `len(input.values) == 0 ? null : sumDecimal(input.values, 2) / len(input.values)`. Allow null in the output schema with `{"type":["number","null"]}`. Set the script operation budget for the largest supported input.
 
 ## Minimal pure transform
 

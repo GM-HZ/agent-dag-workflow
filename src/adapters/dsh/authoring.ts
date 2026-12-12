@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { parse } from 'yaml'
+import { checkTrialEffects, trialKey } from '../../access/trial.js'
 import { WorkflowAccessError, workflowAccessErrorShape } from '../../access/index.js'
 import { runReceipt, validationReport, withRunHints } from '../../access/invocation.js'
 import {
   isJsonObject,
+  materializeWorkflowTemplate,
   snapshotJsonObject,
   snapshotJsonValue,
   stableJsonStringify,
@@ -170,30 +172,48 @@ export function workflowToolDefinitions(ctx: Context): readonly DshWorkflowToolD
       id: { ...idProperty, required: true },
       expectedRevision: { ...revisionProperty, required: true },
     }, async args => snapshotJsonValue(await ctx.workflowTemplates.publish(stringArg(args, 'id'), integerArg(args, 'expectedRevision')))),
-    tool('workflow_run', 'Run one exact published revision, or an explicit inline template test, as the calling Agent. Exactly one of id or template is required.', {
-      id: idProperty,
-      revision: revisionProperty,
-      template: templateProperty,
-      inputs: { type: 'object', required: true },
-      idempotencyKey: keyProperty,
+    tool('workflow_draft_test', 'Validate and test a saved draft once by exact revision. Returns a persisted Run ID. Same template and inputs reuse the trial. Do not also run via CLI.', {
+      id: { ...idProperty, required: true }, expectedRevision: { ...revisionProperty, required: true },
+      inputs: { type: 'object', required: true }, allowLive: { type: 'boolean' }, idempotencyKey: keyProperty,
     }, async (args, execution) => {
-      const parent = execution.agent
-      if (parent === undefined) throw new Error('workflow_run requires a calling Agent')
-      const input = objectArg(args, 'inputs')
-      const key = objectArgs(args).idempotencyKey
-      const run = await ctx.dagWorkflowEngine.start({
-        target: workflowTarget(args), inputs: input, parent, interruptionSignal: execution.signal,
-        ...(key === undefined ? {} : { idempotencyKey: stringArg(args, 'idempotencyKey') }),
-      })
-      const result = await settleRun(run)
-      return snapshotJsonValue(withRunHints({
-        runId: result.runId,
-        status: result.status,
-        ...(result.status === 'completed' ? { outputs: result.outputs } : { error: result.error }),
-        ...('needsAttention' in result && result.needsAttention !== undefined ? { needsAttention: result.needsAttention } : {}),
-      }) as unknown as JsonValue)
+      if (!execution.agent) throw new WorkflowAccessError('WORKFLOW_AUTHORITY_DENIED', 'A calling Agent is required')
+      const draft = await ctx.workflowTemplates.readDraft(stringArg(args, 'id'))
+      if (draft.revision !== integerArg(args, 'expectedRevision')) {
+        throw new WorkflowAccessError('WORKFLOW_REVISION_CONFLICT', 'Draft changed. Read it again before testing.')
+      }
+      return runTarget(ctx, args, execution, { type: 'inline', template: draft.template }, draft.revision)
     }),
-    tool('workflow_run_get', 'Read a run owned by this Agent by runId or idempotencyKey (exactly one). Never starts a run.', {
+    tool('workflow_run', 'Run one exact published revision, or test an unsaved inline template. Use workflow_draft_test for a saved draft. External trials require explicit consent and allowLive.', {
+      id: idProperty, revision: revisionProperty, template: templateProperty,
+      inputs: { type: 'object', required: true }, idempotencyKey: keyProperty, allowLive: { type: 'boolean' },
+    }, (args, execution) => runTarget(ctx, args, execution, workflowTarget(args))),
+    tool('workflow_runs', 'Find recent run history without a Run ID, newest first. For the last failure use status failed. Includes drafts. Report runId verbatim, including dag-idem- IDs. For owned=false the summary is authoritative and full lookup is unavailable.', {
+      id: idProperty, query: { type: 'string', maxLength: 256 },
+      status: { type: 'string', enum: ['running', 'completed', 'failed', 'paused', 'cancelled'] },
+      from: { type: 'integer', minimum: 0 }, through: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 10 },
+    }, async (args, execution) => {
+      if (!execution.agent) throw new WorkflowAccessError('WORKFLOW_AUTHORITY_DENIED', 'A calling Agent is required')
+      if (!ctx.dagWorkflowEngine.recentRuns) throw new WorkflowAccessError('WORKFLOW_HISTORY_UNAVAILABLE', 'History unavailable')
+      const fields = objectArgs(args)
+      const { id, query, status, from, through, limit } = fields
+      if (Object.keys(fields).some(key => !['id', 'query', 'status', 'from', 'through', 'limit'].includes(key))
+        || (query !== undefined && (typeof query !== 'string' || query.length > 256))
+        || (status !== undefined && status !== 'failed' && status !== 'running' && status !== 'completed' && status !== 'paused' && status !== 'cancelled')
+        || (limit !== undefined && (typeof limit !== 'number' || !Number.isSafeInteger(limit) || limit < 1 || limit > 10))
+        || (from !== undefined && (typeof from !== 'number' || !Number.isSafeInteger(from) || from < 0))
+        || (through !== undefined && (typeof through !== 'number' || !Number.isSafeInteger(through) || through < 0))
+        || (from !== undefined && through !== undefined && from > through)) {
+        throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', 'Invalid workflow history filters')
+      }
+      return ctx.dagWorkflowEngine.recentRuns({
+        ...(id === undefined ? {} : { templateId: stringArg(args, 'id') }),
+        ...(query === undefined ? {} : { query }), ...(status === undefined ? {} : { status }),
+        ...(from === undefined ? {} : { from }), ...(through === undefined ? {} : { through }),
+        ...(limit === undefined ? {} : { limit }),
+      }, execution.agent)
+    }, true),
+    tool('workflow_run_get', 'Read an owned run. Pass runId verbatim (including dag-idem- IDs) OR an original client-supplied idempotencyKey. Skip for owned=false.', {
       runId: { type: 'string', minLength: 1, maxLength: 1024 }, idempotencyKey: keyProperty,
     }, async (args, execution) => {
       if (!execution.agent) throw new WorkflowAccessError('WORKFLOW_AUTHORITY_DENIED', 'A calling Agent is required')
@@ -206,6 +226,38 @@ export function workflowToolDefinitions(ctx: Context): readonly DshWorkflowToolD
       return snapshotJsonValue(runReceipt(run, selector.idempotencyKey !== undefined, true) as unknown as JsonValue)
     }, true),
   ]
+}
+
+async function runTarget(
+  ctx: Context, args: unknown, execution: DshToolRunContextLike, target: ReturnType<typeof workflowTarget>, draftRevision?: number,
+) {
+  const parent = execution.agent
+  if (!parent) throw new WorkflowAccessError('WORKFLOW_AUTHORITY_DENIED', 'A calling Agent is required')
+  const inputs = objectArg(args, 'inputs')
+  const fields = objectArgs(args)
+  let key = fields.idempotencyKey === undefined ? undefined : stringArg(args, 'idempotencyKey')
+  if (target.type === 'inline') {
+    const { template } = target
+    checkTrialEffects(template, uses => ctx.workflowNodes.registry.resolve(uses)?.effects === 'deterministic', fields.allowLive === true)
+    const diagnostics = await ctx.dagWorkflowEngine.validate(template, inputs, parent)
+    if (diagnostics.some(item => item.severity === 'error')) {
+      throw new WorkflowAccessError('WORKFLOW_VALIDATION_FAILED', 'Trial validation failed', { diagnostics })
+    }
+    key = trialKey(materializeWorkflowTemplate(template).semanticHash, inputs, key)
+  }
+  const run = await ctx.dagWorkflowEngine.start({
+    target, inputs, parent, interruptionSignal: execution.signal,
+    ...(target.type === 'inline' && draftRevision !== undefined
+      ? { origin: { type: 'host', source: 'dsh', sourceRef: `draft:${target.template.metadata.id}@${draftRevision}` } } : {}),
+    ...(key === undefined ? {} : { idempotencyKey: key }),
+  })
+  const result = await settleRun(run)
+  return snapshotJsonValue(withRunHints({
+    runId: result.runId, status: result.status,
+    ...(draftRevision === undefined ? {} : { draftRevision }),
+    ...(result.status === 'completed' ? { outputs: result.outputs } : { error: result.error }),
+    ...('needsAttention' in result && result.needsAttention !== undefined ? { needsAttention: result.needsAttention } : {}),
+  }) as unknown as JsonValue)
 }
 
 function workflowTarget(args: unknown) {
@@ -303,7 +355,7 @@ export function renderWorkflowToolOutput(name: string, value: JsonValue): string
       stableJsonStringify(value),
     ].join('\n')
   }
-  if (name === 'workflow_run') {
+  if (name === 'workflow_run' || name === 'workflow_draft_test') {
     const details: JsonObject = value.outputs === undefined
       ? {
           ...(value.hints === undefined ? {} : { hints: value.hints }),

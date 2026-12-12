@@ -293,8 +293,8 @@ export default { registerNodes(registry) {
       templateId: 'script-transform-demo', status: 'completed',
       outputs: { customer: 'GM-HZ', orderCount: 3, total: 100, approvedIds: ['A-100', 'A-102'] },
     })
-    expect(demo.traceCommand).toEqual(['adw', 'trace', demo.runId, '--events', '--db', database, '--authority', 'cli:demo-test'])
-    expect(await runWorkflowCli(demo.traceCommand.slice(1), capture)).toBe(0)
+    expect(demo.traceCommand).toEqual([process.execPath, expect.stringMatching(/cli\.js$/), 'trace', demo.runId, '--events', '--db', database, '--authority', 'cli:demo-test'])
+    expect(await runWorkflowCli(demo.traceCommand.slice(2), capture)).toBe(0)
     expect(data(lines.pop()!)).toMatchObject({
       run: { runId: demo.runId, ref: 'script-transform-demo', status: 'completed' },
       events: expect.arrayContaining([expect.objectContaining({ type: 'run.completed' })]),

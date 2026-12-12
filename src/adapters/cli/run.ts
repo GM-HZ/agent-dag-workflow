@@ -1,4 +1,5 @@
 import { readFile, readdir, stat } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -11,7 +12,7 @@ import {
   type WorkflowRunProjection,
 } from '../../access/index.js'
 import { compactSearch, runReceipt, validatePublished } from '../../access/invocation.js'
-import { materializeWorkflowTemplate, parseWorkflowTemplate, snapshotJsonObject, snapshotJsonValue, type JsonObject, type JsonValue, type WorkflowEvent, type WorkflowRunHistoryCursor } from '../../core/index.js'
+import { isJsonObject, materializeWorkflowTemplate, parseWorkflowTemplate, snapshotJsonObject, snapshotJsonValue, type JsonObject, type JsonValue, type WorkflowEvent, type WorkflowRunHistoryCursor } from '../../core/index.js'
 import { createWorkflowEvidence, verifyWorkflowEvidence } from '../../journal/index.js'
 import { createWorkflowCliApplication, loadWorkflowCliHost, type WorkflowCliApplication } from './application.js'
 import { verifyWorkflowJournal, writeWorkflowLines } from './files.js'
@@ -41,6 +42,13 @@ export async function runWorkflowCli(
   let application: WorkflowCliApplication | undefined
   try {
     const args = argv.slice(1)
+    if (argv[0] === '--version' || argv[0] === '-v' || argv[0] === 'version') {
+      assertArguments(args, [], ['--json'], 0, 0)
+      if (args.some(arg => arg !== '--json')) invalid('version accepts only --json')
+      const { name, version } = JSON.parse(await readFile(new URL('../../../package.json', import.meta.url), 'utf8'))
+      io.stdout(args.includes('--json') ? JSON.stringify(workflowCliSuccess('version', Date.now() - startedAt, { name, version })) : version)
+      return 0
+    }
     if (argv[0] === '--help' || argv[0] === 'help' || args.includes('--help')) {
       const direct = argv[0] !== 'help' && argv[0] !== '--help'
       if (args.includes('--json')) {
@@ -101,7 +109,10 @@ export async function runWorkflowCli(
     }
     const result = await executeCommand(argv[0], args, application, context, io, resolved)
     if (result.streamed) return result.exitCode
-    io.stdout(JSON.stringify(workflowCliSuccess(command, Date.now() - startedAt, snapshotJsonValue(result.data))))
+    const data = result.data
+    const receipt = isJsonObject(data) && typeof data.runId === 'string' && (data.status === 'failed' || data.status === 'cancelled')
+      ? { ...data, traceCommand: traceCommand(data.runId, context, resolved) } : data
+    io.stdout(JSON.stringify(workflowCliSuccess(command, Date.now() - startedAt, snapshotJsonValue(receipt))))
     return result.exitCode
   } catch (error: unknown) {
     io.stdout(JSON.stringify(workflowCliFailure(command, Date.now() - startedAt, error)))
@@ -384,7 +395,10 @@ async function localStorageCommand(command: 'doctor' | 'backup' | 'backup-verify
     try {
       const authorityRef = options.authorityRef ?? host?.authorityRef ?? (options.hostRequiresExplicitSelection ? null : 'cli:local')
       return {
-        ...(existsSync(options.databasePath) ? inspectWorkflowDatabase(options.databasePath) : { database: options.databasePath, state: 'missing' }),
+        ...(existsSync(options.databasePath) ? inspectWorkflowDatabase(options.databasePath) : {
+          database: options.databasePath, state: 'missing',
+          hints: ['首次使用时数据库尚未创建，保存草稿或运行示例后会自动创建。查找已有运行时请先核对路径和身份。'],
+        }),
         databaseSource: options.databaseSource,
         authorityRef,
         authoritySource: options.authoritySource ?? (host?.authorityRef !== undefined ? 'host' : authorityRef === null ? 'unresolved' : 'default'),
@@ -403,6 +417,14 @@ async function localStorageCommand(command: 'doctor' | 'backup' | 'backup-verify
   return copyWorkflowDatabase(options.databasePath, path)
 }
 
+function traceCommand(runId: string, context: AgentAccessContext, options: ResolvedWorkflowCliOptions) {
+  return [
+    process.execPath, fileURLToPath(new URL('../../cli.js', import.meta.url)), 'trace', runId, '--events',
+    '--db', options.databasePath, '--authority', context.authorityRef,
+    ...(options.hostModulePath === undefined ? [] : ['--host', options.hostModulePath]),
+  ]
+}
+
 async function runDemo(runtime: WorkflowCliApplication['runtime'], context: AgentAccessContext, options: ResolvedWorkflowCliOptions) {
   const { template, inputSource } = await readBundledOrdersExample()
   const handle = await runtime.launch({
@@ -419,10 +441,7 @@ async function runDemo(runtime: WorkflowCliApplication['runtime'], context: Agen
     templateId: template.metadata.id,
     status: result.status,
     ...(result.status === 'completed' ? { outputs: result.outputs } : { error: result.error }),
-    traceCommand: [
-      'adw', 'trace', result.runId, '--events', '--db', options.databasePath, '--authority', context.authorityRef,
-      ...(options.hostModulePath === undefined ? [] : ['--host', options.hostModulePath]),
-    ],
+    traceCommand: traceCommand(result.runId, context, options),
   }
   return workflowResult(demoResult)
 }
@@ -585,11 +604,13 @@ function readHistoryCursor(value: string | undefined): WorkflowRunHistoryCursor 
 async function draftCommand(access: WorkflowCliApplication['access'], args: readonly string[], context: AgentAccessContext, io: WorkflowCliIo) {
   const subcommand = positional(args, 0)
   if (subcommand === 'test') {
+    const key = option(args, '--idempotency-key')
     return workflowResult(await access.testDraft({
       id: requiredPositional(args, 1, 'draft test requires an id'),
       expectedRevision: requiredInteger(args, '--expected'),
       inputs: await readInputs('draft test', args, io) ?? {},
       allowLive: hasFlag(args, '--allow-live'),
+      ...(key === undefined ? {} : { idempotencyKey: key }),
     }, context))
   }
   if (subcommand === 'get') {
@@ -710,7 +731,7 @@ function validateCommandArguments(command: string | undefined, args: readonly st
     case 'validate': assertArguments(args, ['--input', '--input-json'], ['--strict'], 1, 1); return
     case 'draft': {
       if (positional(args, 0) === 'test') {
-        assertArguments(args, ['--expected', '--input', '--input-json'], ['--allow-live'], 2, 2)
+        assertArguments(args, ['--expected', '--input', '--input-json', '--idempotency-key'], ['--allow-live'], 2, 2)
         requiredInteger(args, '--expected')
         return
       }
@@ -844,13 +865,14 @@ async function readProcessStdin(): Promise<string> {
 function invalid(message: string): never { throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', message) }
 function renderError(error: unknown): string { return error instanceof Error ? error.message : String(error) }
 const commands: Readonly<Record<string, string>> = {
+  version: 'version [--json]                    Print the installed CLI version (-v, --version)',
   init: 'init [NEW_DIRECTORY]                Create an editable orders workflow and a project config',
   skill: 'skill install | skill status | skill update [--backup]    Manage the project workflow-builder Skill',
   demo: 'demo                                Run the bundled orders example',
   search: 'search [query] [--limit N] [--after ID] [--compact]',
   describe: 'describe ID@REV [--view summary|schema|template]',
   validate: 'validate TEMPLATE|ID@REV [--input FILE | --input-json JSON] [--strict]',
-  draft: 'draft get ID [--view summary|template] | draft put TEMPLATE [--expected REV] | draft test ID --expected REV [--input FILE | --input-json JSON] [--allow-live]',
+  draft: 'draft get ID [--view summary|template] | draft put TEMPLATE [--expected REV] | draft test ID --expected REV [--input FILE | --input-json JSON] [--allow-live] [--idempotency-key KEY]',
   diff: 'diff ID TEMPLATE',
   publish: 'publish ID --expected DRAFT_REV',
   nodes: 'nodes search [query] [--limit N]',

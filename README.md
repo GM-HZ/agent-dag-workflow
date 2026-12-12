@@ -8,6 +8,8 @@
 
 [1.1.0 发布与升级说明](docs/release.md)
 
+> `npm latest` 的 1.1.0 可以运行订单示例。草稿试跑、Skill 状态与升级、DSH 运行历史和 `sumDecimal` 属于后续开发内容。使用前在项目目录执行 `npm ls @gm-hz/agent-dag-workflow --depth=0`，并用 `npm exec --no -- adw help` 确认本地命令。
+
 它不是另一个 Coze/Dify 平台，也不内建模型 Provider、凭据中心或 Tool 市场。Host 继续负责已有的 Agent/Tool/Skill/MCP 生态；本项目只负责把离散能力变成稳定流程。
 
 ## 为什么这样设计
@@ -84,7 +86,7 @@ import * as DshWorkflow from '@gm-hz/agent-dag-workflow/dsh'
 npm exec -- adw demo
 ```
 
-输出包含总金额 `100`、Run ID 和查询轨迹的命令。运行结果和 Journal 保存在当前目录的 SQLite 数据库里。用 `adw runs` 找回运行，用 `adw trace <runId> --all` 导出一份完整的 Journal 快照。安装与轨迹查询的完整步骤见 [快速开始](docs/guide/quickstart.md)。
+输出包含总金额 `100`、Run ID 和查询轨迹的命令。运行结果和 Journal 保存在当前目录的 SQLite 数据库里。用 `npm exec --no -- adw runs` 找回运行，用 `npm exec --no -- adw trace RUN_ID --all` 导出一份完整的 Journal 快照。安装与轨迹查询的完整步骤见 [快速开始](docs/guide/quickstart.md)。
 
 ## 最小 SDK 用例
 

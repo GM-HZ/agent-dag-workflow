@@ -156,6 +156,7 @@ Binding 自身不提供表达式：它只负责把 workflow input、上游 outpu
 - `language` 必须是精确的 `language@integer-version`，并在当前 Runtime 的 `WorkflowScriptRuntimeRegistry` 中可解析。
 - 编译器先执行 runtime `validate(source)`；语法或业务规则错误产生 `NODE_CONFIG_SEMANTIC_INVALID`。
 - runtime 只能接收节点 inputs、AbortSignal 和 `maxOperations`，输出必须是一个 lossless JSON object。
+- 开发版的 `sumDecimal(values, scale)` 对数值数组按十进制小数位求和，`scale` 为 0 到 6 的整数，返回 JSON 数值。以输入数值的规范十进制表示为准，超过指定精度、无法按最小单位安全表示或总和无法无损转换时拒绝执行，不自动舍入。空数组返回 0。金额示例为 `sumDecimal([0.1, 0.2], 2)`，结果为 0.3。普通 `sum` 的语义不变。
 - 内置 `json.expr@1` 是纯表达式 DSL，不是 JavaScript；禁止 I/O、动态调用、prototype key、时间和随机数。
 - 第三方 runtime 是受信任部署扩展点。模板的声明不能给 runtime 新增 Authority；需要外部系统或 Secret 时必须使用 Host Tool/自定义节点，并只传递不透明引用。
 

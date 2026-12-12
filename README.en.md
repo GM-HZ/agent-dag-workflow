@@ -1,5 +1,7 @@
 # Agent DAG Workflow
 
+> The npm release 1.1.0 supports the starter demo. Draft trials, Skill updates, DSH run history and `sumDecimal` are development features. Check `npm ls @gm-hz/agent-dag-workflow --depth=0` and `npm exec --no -- adw help` for your installation.
+
 [简体中文](README.md) · English
 
 Agent DAG Workflow is a host-neutral runtime for defining, running, and recovering directed acyclic graph (DAG) workflows. A single `WorkflowTemplate` can run through the CLI, Codex Skill, MCP gateway, DeepSeek Harness (DSH), or TypeScript SDK. Your host supplies tools, agents, and permissions. The runtime validates the graph, executes its nodes, and records the run for inspection, recovery, and replay.

@@ -159,6 +159,8 @@ it('checks Skill versions without writes and preserves changed files across upgr
   expect(await call('skill', 'status')).toMatchObject({ envelope: { data: { state: 'missing' } } })
   expect(existsSync(agents)).toBe(false)
   const version = (await call('skill', 'install')).envelope.data.packagedVersion
+  expect((await call('--version', '--json')).envelope.data.version).toBe(version)
+  expect((await call('doctor')).envelope.data.hints[0]).toContain('自动创建')
   expect(await call('skill', 'status')).toMatchObject({ envelope: { data: { state: 'current', installedVersion: version } } })
   const metadata = JSON.parse(readFileSync(marker, 'utf8'))
   writeFileSync(marker, JSON.stringify({ ...metadata, version: '0.1.0' }))
@@ -197,6 +199,8 @@ it('pins a trial, diagnoses a historical failure and compares the saved snapshot
   const trial = await invoke('draft', 'test', id, '--expected', '1', '--input', join(dir, 'inputs-no-approved.json'))
   expect(trial).toMatchObject({ exitCode: 5, envelope: { data: { status: 'failed', draftRevision: 1 } } })
   const { runId } = trial.envelope.data
+  const repeated = await invoke('draft', 'test', id, '--expected', '1', '--input', join(dir, 'inputs-no-approved.json'))
+  expect(repeated.envelope.data.runId).toBe(runId)
   expect((await invoke('run-get', runId)).envelope.data.origin.sourceRef).toBe(`draft:${id}@1`)
   expect((await invoke('search')).envelope.data.items).toHaveLength(0)
   expect((await invoke('draft', 'put', candidate, '--expected', '1')).exitCode).toBe(0)
