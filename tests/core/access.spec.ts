@@ -64,7 +64,14 @@ describe('WorkflowAgentAccess', () => {
     const stranger = { authorityRef: 'tenant:stranger', authority: {}, origin: { type: 'sdk' as const, source: 'stranger' } }
     const draft = await access.putDraft(toolWorkflowTemplate(), owner)
     await access.publish(draft.id, draft.revision, owner)
-    const result = await access.run({ ref: 'tool-flow@1', inputs: { message: 'private' } }, owner)
+    const result = await access.run({ ref: 'tool-flow@1', inputs: { message: 'private' }, idempotencyKey: 'same-key' }, owner)
+    const denied = new WorkflowAgentAccess(runtime, { authorize: request => request.operation !== 'run.get' })
+    await expect(denied.getRunByKey('same-key', owner)).rejects.toMatchObject({ code: 'WORKFLOW_AUTHORITY_DENIED' })
+    await expect(access.getRunByKey('same-key', stranger)).rejects.toMatchObject({ code: 'WORKFLOW_RUN_NOT_FOUND' })
+    const second = await access.run({ ref: 'tool-flow@1', inputs: { message: 'separate' }, idempotencyKey: 'same-key' }, stranger)
+    expect(second.runId).not.toBe(result.runId)
+    expect((await access.getRunByKey('same-key', owner)).runId).toBe(result.runId)
+    expect((await access.getRunByKey('same-key', stranger)).runId).toBe(second.runId)
 
     await expect(access.getRun(result.runId, stranger)).rejects.toMatchObject({ code: 'WORKFLOW_AUTHORITY_DENIED' })
     await expect(access.trace({ runId: result.runId, view: 'events' }, stranger)).rejects.toMatchObject({ code: 'WORKFLOW_AUTHORITY_DENIED' })

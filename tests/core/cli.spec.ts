@@ -9,6 +9,55 @@ const roots: string[] = []
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
 
 describe('agent-workflow CLI protocol', () => {
+  it('discovers invocation options without opening a database or Host', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adw-help-'))
+    roots.push(root)
+    const db = join(root, 'unused.db')
+    const lines: string[] = []
+    for (const args of [['help', 'run-get', '--json'], ['run-get', '--help', '--json']]) {
+      expect(await runWorkflowCli([...args, '--host', 'missing', '--db', db], line => lines.push(line))).toBe(0)
+      expect(JSON.parse(lines.pop()!).data).toMatchObject({
+        commands: { 'run-get': { options: expect.arrayContaining(['--idempotency-key', '--compact']) } },
+        globalOptions: expect.arrayContaining(['--db', '--authority']),
+      })
+    }
+    expect(await runWorkflowCli(['help', 'missing', '--json'], line => lines.push(line))).toBe(2)
+    expect(await runWorkflowCli(['run-get', '--idempotency-key', 'missing', '--db', db], line => lines.push(line))).toBe(3)
+    expect(existsSync(db)).toBe(false)
+  })
+
+  it('validates immutable refs and resolves lost responses by scoped key across CLI processes', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'adw-preflight-'))
+    roots.push(root)
+    const db = join(root, 'orders.db')
+    const invoke = async (code: number, ...args: string[]) => {
+      const lines: string[] = []
+      expect(await runWorkflowCli([...args, '--db', db], line => lines.push(line))).toBe(code)
+      return JSON.parse(lines.pop()!)
+    }
+    const ref = 'personal-order-normalization@1'
+    const input = ['--input-json', '{"customer":"abc","orders":[{"id":"A","amount":3,"approved":true}]}']
+    const key = ['--idempotency-key', 'order-73']
+    await invoke(0, 'draft', 'put', 'examples/order-normalization/baseline.workflow.json')
+    await invoke(0, 'publish', 'personal-order-normalization', '--expected', '1')
+    expect((await invoke(0, 'search', '--compact')).data.items).toEqual([{ ref, name: 'Personal order normalization' }])
+    expect((await invoke(0, 'validate', ref, ...input, '--strict')).data).toMatchObject({ ref, valid: true, diagnostics: [] })
+    expect((await invoke(0, 'validate', ref, '--input-json', '{}')).data).toMatchObject({ valid: false, hints: expect.any(Array) })
+    expect((await invoke(3, 'validate', ref, '--input-json', '{}', '--strict')).error).toMatchObject({ code: 'WORKFLOW_VALIDATION_FAILED', hints: expect.any(Array) })
+    expect((await invoke(3, 'validate', 'personal-order-normalization@2')).error.code).toBe('WORKFLOW_NOT_FOUND')
+    expect((await invoke(2, 'validate', 'orders@9007199254740993')).error.code).toBe('WORKFLOW_REVISION_REQUIRED')
+    expect((await invoke(0, 'runs')).data.items).toHaveLength(0)
+    const run = (await invoke(0, 'run', ref, ...input, ...key)).data
+    expect((await invoke(0, 'run-get', ...key, '--compact')).data).toEqual({
+      runId: run.runId, ref, status: 'completed', outputs: run.outputs, matchedBy: 'idempotencyKey',
+    })
+    expect((await invoke(0, 'run-get', run.runId)).data.nodeStates).toBeDefined()
+    await invoke(2, 'run-get', run.runId, ...key)
+    await invoke(2, 'run-get', '--idempotency-key', 'a'.repeat(513))
+    expect((await invoke(3, 'run-get', ...key, '--authority', 'other')).error.code).toBe('WORKFLOW_RUN_NOT_FOUND')
+    expect((await invoke(0, 'runs')).data.items).toHaveLength(1)
+  })
+
   it('summarizes each authorized attempt across Journal pages and excludes recorded Host usage', async () => {
     const root = mkdtempSync(join(tmpdir(), 'adw-trace-stats-'))
     roots.push(root)

@@ -159,6 +159,7 @@ export interface WorkflowRuntimeApi {
   resume(request: WorkflowRuntimeResumeRequest): Promise<WorkflowRunHandle>
   /** Commits an authoritative terminal cancellation; safe to call after process restart. */
   cancel(request: WorkflowRuntimeCancelRequest): Promise<WorkflowRunResult>
+  findRunIdByKey?(authorityRef: string, key: string): Promise<string | undefined>
   getRun(runId: string): Promise<WorkflowRunSummary | undefined>
   listRuns?(query?: WorkflowRunHistoryQuery): Promise<WorkflowRunHistoryPage>
   readEvents(runId: string, query?: WorkflowEventQuery): Promise<WorkflowEventPage>

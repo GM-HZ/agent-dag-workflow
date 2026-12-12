@@ -1,3 +1,4 @@
+import { compactSearch, readAgentRun, runReceipt, validatePublished, withRunHints } from '../../access/invocation.js'
 import {
   WorkflowAgentAccess,
   WorkflowAccessError,
@@ -49,22 +50,37 @@ export class WorkflowMcpGateway {
       ...(context.signal === undefined ? {} : { signal: context.signal }),
     }
     switch (name) {
-      case 'workflow_search': return snapshotJsonValue(await this.access.search({
-        ...(args.query === undefined ? {} : { query: text(args.query, 'query') }),
-        ...(args.limit === undefined ? {} : { limit: integer(args.limit, 'limit', 1) }),
-        ...(args.after === undefined ? {} : { after: text(args.after, 'after') }),
-      }, accessContext) as unknown as JsonValue)
-      case 'workflow_describe': return snapshotJsonValue(await this.access.describe({
-        ref: text(args.ref, 'ref'),
-        ...(args.view === undefined ? {} : { view: describeView(args.view) }),
-      }, accessContext) as unknown as JsonValue)
-      case 'workflow_run': return snapshotJsonValue(await this.access.run({
+      case 'workflow_search': {
+        const page = await this.access.search({
+          ...(args.query === undefined ? {} : { query: text(args.query, 'query') }),
+          ...(args.limit === undefined ? {} : { limit: integer(args.limit, 'limit', 1) }),
+          ...(args.after === undefined ? {} : { after: text(args.after, 'after') }),
+        }, accessContext)
+        return snapshotJsonValue((args.compact ? compactSearch(page) : page) as unknown as JsonValue)
+      }
+      case 'workflow_describe': {
+        const ref = text(args.ref, 'ref')
+        if (args.view === 'validation') {
+          return snapshotJsonValue(await validatePublished(this.access, ref, accessContext, object(args.inputs, 'inputs')) as unknown as JsonValue)
+        }
+        if (args.inputs !== undefined) throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', 'Use view=validation with inputs')
+        return snapshotJsonValue(await this.access.describe({
+          ref, ...(args.view === undefined ? {} : { view: describeView(args.view) }),
+        }, accessContext) as unknown as JsonValue)
+      }
+      case 'workflow_run': return snapshotJsonValue(withRunHints(await this.access.run({
         ref: text(args.ref, 'ref'),
         inputs: object(args.inputs, 'inputs'),
         ...(args.mode === undefined ? {} : { mode: runMode(args.mode) }),
         ...(args.idempotencyKey === undefined ? {} : { idempotencyKey: text(args.idempotencyKey, 'idempotencyKey') }),
-      }, accessContext) as unknown as JsonValue)
-      case 'workflow_run_get': return snapshotJsonValue(await this.access.getRun(text(args.runId, 'runId'), accessContext) as unknown as JsonValue)
+      }, accessContext)) as unknown as JsonValue)
+      case 'workflow_run_get': {
+        const run = await readAgentRun(this.access, {
+          ...(args.runId === undefined ? {} : { runId: text(args.runId, 'runId') }),
+          ...(args.idempotencyKey === undefined ? {} : { idempotencyKey: text(args.idempotencyKey, 'idempotencyKey') }),
+        }, accessContext)
+        return snapshotJsonValue(runReceipt(run, args.idempotencyKey !== undefined, args.compact === true) as unknown as JsonValue)
+      }
       case 'workflow_cancel': return snapshotJsonValue(await this.access.cancel(
         text(args.runId, 'runId'), accessContext, args.reason === undefined ? undefined : text(args.reason, 'reason'),
       ) as unknown as JsonValue)
@@ -78,10 +94,17 @@ export class WorkflowMcpGateway {
         ...(args.query === undefined ? {} : { query: text(args.query, 'query') }),
         ...(args.limit === undefined ? {} : { limit: integer(args.limit, 'limit', 1) }),
       }, accessContext) as unknown as JsonValue)
-      case 'workflow_validate': return snapshotJsonValue(await this.access.validate(
-        template(args.template, 'template'), accessContext,
-        args.inputs === undefined ? undefined : object(args.inputs, 'inputs'),
-      ) as unknown as JsonValue)
+      case 'workflow_validate': {
+        if (args.ref !== undefined) {
+          if (args.template !== undefined) throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', 'Choose either ref or template')
+          return snapshotJsonValue(await validatePublished(this.access, text(args.ref, 'ref'), accessContext,
+            args.inputs === undefined ? undefined : object(args.inputs, 'inputs')) as unknown as JsonValue)
+        }
+        return snapshotJsonValue(await this.access.validate(
+          template(args.template, 'template'), accessContext,
+          args.inputs === undefined ? undefined : object(args.inputs, 'inputs'),
+        ) as unknown as JsonValue)
+      }
       case 'workflow_draft_get': return snapshotJsonValue(await this.access.getDraft(
         text(args.id, 'id'), accessContext, args.includeTemplate === undefined ? true : boolean(args.includeTemplate, 'includeTemplate'),
       ) as unknown as JsonValue)
@@ -111,10 +134,10 @@ const positiveInteger = Object.freeze({ type: 'integer', minimum: 1 })
 
 const INVOKE_TOOLS: readonly WorkflowMcpToolDescriptor[] = Object.freeze([
   descriptor('workflow_search', 'Find published workflows. Returns compact metadata only; call workflow_describe for one selected schema.', 'invoke', {
-    query: { type: 'string', maxLength: 256 }, limit: { type: 'integer', minimum: 1, maximum: 50 }, after: { type: 'string', maxLength: 256 },
+    compact: { type: 'boolean' }, query: { type: 'string', maxLength: 256 }, limit: { type: 'integer', minimum: 1, maximum: 50 }, after: { type: 'string', maxLength: 256 },
   }),
-  descriptor('workflow_describe', 'Describe one exact published workflow. Request schema or template only when needed.', 'invoke', {
-    ref: exactRef, view: { type: 'string', enum: ['summary', 'schema', 'template'], default: 'summary' },
+  descriptor('workflow_describe', 'Check inputs without running via view=validation and inputs. Otherwise describe one exact revision.', 'invoke', {
+    ref: exactRef, inputs: { type: 'object' }, view: { type: 'string', enum: ['summary', 'schema', 'template', 'validation'], default: 'summary' },
   }, ['ref']),
   descriptor('workflow_run', 'Run one exact published workflow revision. Runtime validates inputs against its authoritative schema.', 'invoke', {
     ref: exactRef,
@@ -122,9 +145,10 @@ const INVOKE_TOOLS: readonly WorkflowMcpToolDescriptor[] = Object.freeze([
     mode: { type: 'string', enum: ['foreground', 'background'], default: 'foreground' },
     idempotencyKey: { type: 'string', minLength: 1, maxLength: 512 },
   }, ['ref', 'inputs']),
-  descriptor('workflow_run_get', 'Read a compact persisted workflow run projection without returning its template or execution plan.', 'invoke', {
+  descriptor('workflow_run_get', 'Read by runId or idempotencyKey (exactly one) within this authority. compact omits execution metadata.', 'invoke', {
     runId: { type: 'string', minLength: 1, maxLength: 1024 },
-  }, ['runId']),
+    idempotencyKey: { type: 'string', minLength: 1, maxLength: 512 }, compact: { type: 'boolean' },
+  }, [], ['runId', 'idempotencyKey']),
   descriptor('workflow_cancel', 'Durably cancel a run owned by the calling authority. This is an explicit business operation, not a transport disconnect.', 'invoke', {
     runId: { type: 'string', minLength: 1, maxLength: 1024 },
     reason: { type: 'string', minLength: 1, maxLength: 4096 },
@@ -141,10 +165,10 @@ const AUTHOR_TOOLS: readonly WorkflowMcpToolDescriptor[] = Object.freeze([
   descriptor('workflow_nodes_list', 'Search registered workflow NodeDefinitions and their exact schemas.', 'author', {
     query: { type: 'string', maxLength: 256 }, limit: { type: 'integer', minimum: 1, maximum: 100 },
   }),
-  descriptor('workflow_validate', 'Validate a WorkflowTemplate. Provide inputs to also check readiness for the current host and caller.', 'author', {
-    template: { type: 'object' },
+  descriptor('workflow_validate', 'Validate one template or published ref. Supply inputs for host readiness.', 'author', {
+    ref: exactRef, template: { type: 'object' },
     inputs: { type: 'object' },
-  }, ['template']),
+  }, [], ['ref', 'template']),
   descriptor('workflow_draft_get', 'Read one draft and its CAS revision.', 'author', {
     id: workflowId, includeTemplate: { type: 'boolean', default: true },
   }, ['id']),
@@ -172,6 +196,7 @@ function descriptor(
   kind: 'invoke' | 'author',
   properties: Readonly<Record<string, unknown>>,
   required: readonly string[] = [],
+  exactlyOneOf?: readonly string[],
 ): WorkflowMcpToolDescriptor {
   return Object.freeze({
     name,
@@ -182,6 +207,7 @@ function descriptor(
       additionalProperties: false,
       properties,
       ...(required.length === 0 ? {} : { required }),
+      ...(exactlyOneOf ? { oneOf: exactlyOneOf.map(field => ({ required: [field] })) } : {}),
     }),
     outputSchema: objectOutput,
   })

@@ -25,11 +25,19 @@ describe('workflow MCP gateway', () => {
     const described = await invoke.callTool('workflow_describe', { ref: 'tool-flow@1', view: 'schema' }, context) as JsonObject
     expect(described).toMatchObject({ ref: 'tool-flow@1', inputSchema: { required: ['message'] }, outputSchema: { required: ['answer'] } })
 
-    const result = await invoke.callTool('workflow_run', { ref: 'tool-flow@1', inputs: { message: 'mcp' } }, context) as JsonObject
+    expect(await invoke.callTool('workflow_describe', { ref: 'tool-flow@1', view: 'validation', inputs: {} }, context))
+      .toMatchObject({ ref: 'tool-flow@1', valid: false, hints: expect.any(Array) })
+    const result = await invoke.callTool('workflow_run', { ref: 'tool-flow@1', inputs: { message: 'mcp' }, idempotencyKey: 'test-key' }, context) as JsonObject
     expect(result).toMatchObject({ status: 'completed', outputs: { answer: 'mcp' } })
     const run = await invoke.callTool('workflow_run_get', { runId: result.runId! }, context) as JsonObject
     expect(run).toMatchObject({ ref: 'tool-flow@1', status: 'completed' })
     expect(run.plan).toBeUndefined()
+    const lookup = { idempotencyKey: 'test-key', compact: true }
+    expect(await invoke.callTool('workflow_run_get', lookup, context)).toEqual({ ...result, ref: 'tool-flow@1', matchedBy: 'idempotencyKey' })
+    await expect(invoke.callTool('workflow_run_get', lookup, { authorityRef: 'other' })).rejects.toMatchObject({ code: 'WORKFLOW_RUN_NOT_FOUND' })
+    for (const args of [{}, { ...lookup, runId: result.runId! }]) {
+      await expect(invoke.callTool('workflow_run_get', args, context)).rejects.toMatchObject({ code: 'WORKFLOW_REQUEST_INVALID' })
+    }
     const trace = await invoke.callTool('workflow_trace', { runId: result.runId!, view: 'events', limit: 5 }, context) as JsonObject
     expect(trace.events).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'run.accepted' })]))
   })
@@ -53,6 +61,10 @@ describe('workflow MCP gateway', () => {
     expect(draft).toMatchObject({ id: 'tool-flow', revision: 1 })
     const published = await author.callTool('workflow_publish', { id: 'tool-flow', expectedDraftRevision: 1 }, context)
     expect(published).toMatchObject({ ref: 'tool-flow@1' })
+    expect(await author.callTool('workflow_validate', { ref: 'tool-flow@1', inputs: { message: 'hello' } }, context))
+      .toMatchObject({ valid: true, ref: 'tool-flow@1' })
+    await expect(author.callTool('workflow_validate', { ref: 'tool-flow@1', template }, context))
+      .rejects.toMatchObject({ code: 'WORKFLOW_REQUEST_INVALID' })
   })
 
   it('enforces advertised MCP schemas at the runtime boundary', async () => {

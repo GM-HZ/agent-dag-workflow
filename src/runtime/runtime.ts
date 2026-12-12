@@ -294,6 +294,13 @@ export class WorkflowRuntime implements WorkflowRuntimeApi {
     return this.#cancelPersisted(request.runId, request.authorityRef, request.authority, request.reason, request.onEvent)
   }
 
+  async findRunIdByKey(authorityRef: string, key: string): Promise<string | undefined> {
+    const runId = idempotentRunId(authorityRef, key)
+    const metadata = await this.#runStore.getRunMetadata(runId)
+    if (metadata?.execution.authorityRef !== authorityRef || metadata.launch.idempotencyKey !== key) return undefined
+    return runId
+  }
+
   async getRun(runId: string): Promise<WorkflowRunSummary | undefined> {
     const [metadata, checkpoint] = await Promise.all([
       this.#runStore.getRunMetadata(runId),

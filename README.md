@@ -244,9 +244,12 @@ adw validate examples/script-transform.workflow.json
 adw validate examples/script-transform.workflow.json --input examples/inputs/script-transform.json
 adw draft put examples/script-transform.workflow.json --db workflows.db
 adw publish script-transform-demo --expected 1 --db workflows.db
-adw search "transform" --db workflows.db
+adw help validate --json
+adw search "transform" --compact --db workflows.db
 adw describe script-transform-demo@1 --view schema --db workflows.db
-adw run script-transform-demo@1 --input input.json --db workflows.db
+adw validate script-transform-demo@1 --input examples/inputs/script-transform.json --strict --db workflows.db
+adw run script-transform-demo@1 --input examples/inputs/script-transform.json --idempotency-key transform-001 --db workflows.db
+adw run-get --idempotency-key transform-001 --compact --db workflows.db
 adw runs --workflow script-transform-demo --db workflows.db
 adw run-get <runId> --db workflows.db
 adw trace <runId> --events --db workflows.db
@@ -257,7 +260,11 @@ adw resume <runId> --db workflows.db
 adw cancel <runId> --reason "operator stop" --db workflows.db
 ```
 
-所有非流式命令都返回单个 `agent-workflow.cli/v1` JSON Envelope；`--input -` 从 stdin 读取 JSON，不需要把大型输入塞进 shell 参数。CLI 对每个命令使用严格参数契约，未知、重复或多余参数会在打开数据库前 fail closed。包含 Tool/Agent 节点时，必须显式传入 `--host ./host.mjs`。该模块导出 Gateway、Authority 和可选自定义 Node；CLI 不会隐式读取环境变量来猜测能力或凭据。
+已有输入时，直接用 `validate ID@REV --input FILE --strict` 校验精确发布修订。这个命令不会创建 Run。校验出错时查看 `error.diagnostics` 和 `error.hints`。省略 `--strict` 时检查 `data.valid` 和 `data.diagnostics`。文件名恰好是 `id@数字` 时，请加 `./` 前缀。
+
+提交前为每次独立业务请求选择不同的幂等键。响应丢失时，在同一数据库和执行身份下使用 `run-get --idempotency-key KEY` 查询。成功返回的 `matchedBy: "idempotencyKey"` 表示已精确匹配。找不到记录时返回 `WORKFLOW_RUN_NOT_FOUND`，退出码为 `3`（此前为 `6`）。应确认原调用的状态，避免重复执行。加 `--compact` 仍会保留完整输出、失败原因和待处理节点，省略节点状态表等元数据。命令执行成功后以 `data.status` 判断流程是否完成。
+
+使用 `adw help [命令] --json` 查看命令语法、选项和全局参数。帮助命令不会打开数据库或加载 Host。除纯文本帮助等格式外，默认非流式命令返回单个 `agent-workflow.cli/v1` JSON Envelope；`--input -` 从 stdin 读取 JSON，不需要把大型输入塞进 shell 参数。CLI 对每个命令使用严格参数契约，未知、重复或多余参数会在打开数据库前 fail closed。包含 Tool/Agent 节点时，必须显式传入 `--host ./host.mjs`。该模块导出 Gateway、Authority 和可选自定义 Node；CLI 不会隐式读取环境变量来猜测能力或凭据。
 
 `validate` 带上输入时会检查工作流输入、根流程和固定修订子流程所需的宿主接口，以及当前调用者能发现的 Tool。可跳过的分支和无法预先确定是否有条目的循环会报告警告。Tool 调用的最终授权由宿主在执行时判定。
 
@@ -288,6 +295,8 @@ agent-workflow-mcp --config /absolute/project/.agent-dag-workflow.json --doctor
 ```
 
 `invoke` profile 永远只有 `workflow_search`、`workflow_describe`、`workflow_run`、`workflow_run_get`、`workflow_cancel` 和 `workflow_trace` 六个 Tool。`author` 额外提供六个有界的节点、校验、草稿、diff 和发布 Tool。Catalog 中有多少 Workflow 都不会改变 Tool 数量；Agent 只按需读取被选中 Workflow 的 Schema。搜索由 Repository 在已发布 revision 上有界执行，不会读取未发布 Draft 元数据。
+
+在 `invoke` 下，给 `workflow_describe` 传递 `ref`、`view: "validation"` 和 `inputs` 即可检查输入。使用 `workflow_run_get` 时，`runId` 和 `idempotencyKey` 二选一。查询和搜索都支持 `compact: true`。
 
 ## DSH 与 Canvas
 

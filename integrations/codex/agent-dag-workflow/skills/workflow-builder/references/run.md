@@ -1,11 +1,22 @@
-# Run a published workflow
+# Check or run a published workflow
 
-The Codex Plugin provides `../../scripts/agent-workflow.mjs` relative to the installed Skill directory. Reuse an available command or gateway.
+Use one interface and the same published revision throughout. Validation never launches a run. Stop on errors and report the field or missing capability. Run only when requested.
 
-On CLI, `search "<intent>"` resolves candidates. Use `describe ID@REV --view schema` to check inputs and outputs, then `run ID@REV --input FILE` or `--input -` for stdin. Search only if the requested revision needs to be resolved. Use `demo` when the user requests the bundled local order example.
+## CLI
 
-On the MCP Gateway, the equivalents are `workflow_search`, `workflow_describe` with `view: "schema"`, and `workflow_run` with the exact `ref` and inputs. The fixed gateway covers the whole catalog.
+Use the selected CLI with the same `--db PATH --authority REF` on each command. The Codex Plugin also provides `../../scripts/agent-workflow.mjs` relative to the Skill.
 
-DSH native authoring tools have a different contract. Resolve the published revision and schema from Canvas or the caller's provided workflow context. Native `workflow_run` takes separate `id`, integer `revision`, and `inputs`. A draft snapshot is not a published revision. If the necessary metadata is unavailable, ask for it rather than guessing a revision or switching to an inline test.
+- Unknown ref: `search "intent" --compact`. Use `describe ID@REV --view schema` if you need to construct inputs.
+- Supplied inputs: `validate ID@REV --input FILE --strict` checks that published schema and Host readiness directly. A failed strict check returns diagnostics in `error.diagnostics`; report them directly. No template export or source inspection needed.
+- Launch: `run ID@REV --input FILE`. Use `--input -` for stdin or `--input-json JSON` for inline data. Keep a supplied `--idempotency-key KEY`.
+- Check persisted status: `run-get RUN_ID --compact` or `run-get --idempotency-key KEY --compact`. Read `data.status` and `data.outputs`. A successful key lookup confirms the match with `matchedBy: "idempotencyKey"`. The CLI envelope's `ok` only indicates command success.
 
-The CLI's `agent-workflow.cli/v1` envelope distinguishes command execution (`ok`) from the workflow result (`data.status`). Use `run-get RUN_ID` for an accepted or running launch. Report pauses and needs-attention as operator decisions. Read compact status or trace before event pages. Consult [recovery](recover.md) if launch is interrupted or execution needs investigation.
+Use `demo` for the bundled local order example.
+
+## Host tools
+
+MCP uses an exact `ref`. Search with `workflow_search` only when unknown. Call `workflow_describe` with `view: "validation"` and `inputs` to preflight, or `view: "schema"` to inspect fields.
+
+DSH uses separate `id` and integer `revision`. Check the published revision with `workflow_validate({id, revision, inputs})`. Obtain missing metadata from Canvas or the caller. A draft cannot establish a published contract.
+
+On either Host, check `valid`, then use `workflow_run` with the same target and inputs. Read `workflow_run_get` with either `runId` or `idempotencyKey` for an uncertain response. See [recovery](recover.md) for failures, pauses or unresolved effects.

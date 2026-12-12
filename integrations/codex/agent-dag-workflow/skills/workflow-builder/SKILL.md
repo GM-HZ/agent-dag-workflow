@@ -7,13 +7,13 @@ description: Find or run published Agent DAG Workflows, author templates, or inv
 
 In a built source checkout, use `node lib/cli.js`. In a consumer project, confirm the local `adw` binary is installed before using `npm exec --no -- adw`. An existing `agent-workflow` on PATH is equivalent. Otherwise use the Host's exposed `workflow_*` tools and their schemas. If neither is available, identify the missing access. Use an existing published workflow when it satisfies the task.
 
-Keep the selected database and Authority on all CLI calls, including discovery and validation.
+Keep `--db PATH --authority REF` on all CLI calls. Consult `help COMMAND --json` only for unknown options.
 
 Read the reference relevant to the request.
 
-- [Run](references/run.md) to discover and invoke a published revision.
+- [Run](references/run.md) to discover, validate inputs against, or invoke a published revision.
 - [Author](references/author.md) to create, validate, update, or publish a template.
-- [Recover](references/recover.md) to diagnose an interrupted or failed run, resume, or replay.
+- [Recover](references/recover.md) to look up a lost response by idempotency key, diagnose, resume, or replay.
 - [Evidence](references/evidence.md) to export logs, capture a sample, or compare revisions offline.
 
 Use an exact published revision and its input schema for a launch. Report the real Run ID, status, and relevant result. For changes, report the draft revision and validation findings. Publish, repeat uncertain side effects, or use live replay only within explicit user authorization.

@@ -446,6 +446,7 @@ describe('DSH Cordis plugin', () => {
       'workflow_nodes_list',
       'workflow_publish',
       'workflow_run',
+      'workflow_run_get',
       'workflow_validate',
     ])
     const skill = ctx.skills.definitions.get('workflow-builder')!
@@ -849,7 +850,16 @@ describe('DSH Cordis plugin', () => {
     expect(await call('workflow_diff', { id: 'tool-authored', candidate: importedTemplate })).toMatchObject({ semanticChanged: false })
     const published = await call('workflow_publish', { id: 'tool-authored', expectedRevision: 3 })
     expect(published).toMatchObject({ id: 'tool-authored', revision: 1 })
-    expect(await call('workflow_run', { id: 'tool-authored', revision: 1, inputs: { message: 'from tool' } })).toMatchObject({
+    const target = { id: 'tool-authored', revision: 1 }
+    expect(await call('workflow_validate', { ...target, inputs: {} })).toMatchObject({ ref: 'tool-authored@1', valid: false, hints: expect.any(Array) })
+    const key = { idempotencyKey: 'dsh-test' }
+    const launched = await call('workflow_run', { ...target, ...key, inputs: { message: 'from tool' } })
+    expect(await call('workflow_run_get', key)).toMatchObject({ ...launched as object, ref: 'tool-authored@1' })
+    await expect(call('workflow_run_get', { ...key, runId: 'other' })).rejects.toThrow(/exactly one/)
+    await expect(call('workflow_validate', { id: 'tool-authored', inputs: {} })).rejects.toThrow(/WORKFLOW_REVISION_REQUIRED/)
+    await expect(ctx.tools.definitions.get('workflow_run_get')!.execute(key, { ...execution, agent: { session: new StubSession() } }))
+      .rejects.toThrow(/WORKFLOW_RUN_NOT_FOUND/)
+    expect(launched).toMatchObject({
       status: 'completed',
       outputs: { value: 'from tool' },
     })

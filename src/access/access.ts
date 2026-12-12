@@ -105,6 +105,16 @@ export class WorkflowAgentAccess implements WorkflowAgentAccessApi {
     } catch (error: unknown) { throw normalizeWorkflowAccessError(error) }
   }
 
+  async getRunByKey(key: string, context: AgentAccessContext): Promise<WorkflowRunProjection> {
+    if (!key.length || key.length > 512) throw new WorkflowAccessError('WORKFLOW_REQUEST_INVALID', 'idempotencyKey must be 1-512 characters')
+    if (!this.runtime.findRunIdByKey) throw new WorkflowAccessError('WORKFLOW_HISTORY_UNAVAILABLE', 'Key lookup is not available on this runtime')
+    try {
+      const runId = await this.runtime.findRunIdByKey(context.authorityRef, key)
+      if (!runId) throw new WorkflowAccessError('WORKFLOW_RUN_NOT_FOUND', 'No matching run in this authority')
+      return await this.getRun(runId, context)
+    } catch (error: unknown) { throw normalizeWorkflowAccessError(error) }
+  }
+
   async getRun(runId: string, context: AgentAccessContext): Promise<WorkflowRunProjection> {
     try {
       return projectRun(await this.#authorizedRun('run.get', runId, context))
@@ -279,7 +289,7 @@ function defaultAuthorize(request: WorkflowAccessAuthorizationRequest): boolean 
 
 export function parsePublishedWorkflowRef(ref: string): { readonly id: string; readonly revision: number } {
   const match = /^(?<id>[a-z][a-z0-9-]*)@(?<revision>[1-9][0-9]*)$/.exec(ref)
-  if (match?.groups === undefined) throw new WorkflowAccessError('WORKFLOW_REVISION_REQUIRED', 'workflow ref must be an exact published id@revision')
+  if (match?.groups === undefined || !Number.isSafeInteger(Number(match.groups.revision))) throw new WorkflowAccessError('WORKFLOW_REVISION_REQUIRED', 'workflow ref must be an exact published id@revision')
   return { id: match.groups.id!, revision: Number(match.groups.revision) }
 }
 

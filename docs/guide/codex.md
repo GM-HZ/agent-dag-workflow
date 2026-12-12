@@ -21,11 +21,19 @@ codex plugin marketplace add "$PWD/integrations/codex"
 codex plugin add agent-dag-workflow@agent-dag-workflow-local
 ```
 
-对发布过的流程，Skill 会用以下顺序发现并运行固定修订。
+## 核对输入与找回运行
 
-```text
-search → describe(schema) → run(exact revision) → run-get / trace
+已知发布修订且已有输入文件时，可以直接校验。需要发现修订时先用 `adw search orders --compact`。需要构造输入时再用 `adw describe orders@1 --view schema`。以下命令接续快速入门中已发布的订单流程。
+
+```bash
+adw validate orders@1 --input input.json --strict
+adw run orders@1 --input input.json --idempotency-key batch-001
+adw run-get --idempotency-key batch-001 --compact
 ```
+
+校验失败时停止并检查诊断。每笔独立请求使用自己的键。响应丢失时只执行最后一条查询，沿用原来的数据库与身份。只有精确匹配才会返回 `matchedBy: "idempotencyKey"`。已知 Run ID 时用 `adw run-get RUN_ID --compact`。无结果时先核对身份与存储，外部调用结果不明确时由操作者决定下一步。
+
+MCP 的 `workflow_describe` 支持 `{ref, view: "validation", inputs}`。DSH 则使用 `workflow_validate({id, revision, inputs})`。两者都可用 `workflow_run_get` 传入 `runId` 或 `idempotencyKey` 之一查询。DSH 默认身份绑定当前 Agent，跨会话恢复取决于宿主提供的稳定身份映射。
 
 Skill 入口负责接入选择和权限边界。运行、创作、排障与证据各有按需参考，执行仍由 CLI 或宿主完成。
 

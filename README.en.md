@@ -44,6 +44,8 @@ In the same directory, replace `RUN_ID` with `data.runId` from the run output to
 npm exec -- adw trace RUN_ID --events
 ```
 
+Use `adw help validate --json` to discover options. Check an exact published revision with `adw validate orders@1 --input input.json --strict` before launching. For independent requests, pass a unique `--idempotency-key KEY` to `adw run`. If the response is lost, use `adw run-get --idempotency-key KEY --compact` with the original database and authority. A match returns `matchedBy: "idempotencyKey"` and the saved status. A missing record alone cannot establish whether external effects occurred.
+
 The CLI stores drafts, published workflows, and run history in `.agent-dag-workflow.db` in the current directory. To use a different SQLite file, pass the same `--db` path to each command that reads or writes workflow data. The package exposes both `adw` and `agent-workflow` as names for the same CLI.
 
 ## Build your own workflow
