@@ -38,6 +38,26 @@ describe('WorkflowAgentAccess', () => {
     expect(events.nextAfterSeq).toBeTypeOf('number')
   })
 
+  it('enforces run authorization and explicit live consent for a draft trial', async () => {
+    const nodes = new WorkflowNodeRegistry()
+    registerCoreNodes(nodes)
+    const execute = vi.fn(async () => ({ echo: 'hello' }))
+    const runtime = new WorkflowRuntime({
+      nodes, catalog: new WorkflowTemplateCatalog(new InMemoryWorkflowCatalogRepository(), nodes),
+      runStore: new InMemoryWorkflowRunStore(), services: { tools: { execute } },
+    })
+    const access = new WorkflowAgentAccess(runtime)
+    const context = { authorityRef: 'agent:test', authority: {}, origin: { type: 'sdk' } }
+    const { id, revision } = await access.putDraft(toolWorkflowTemplate(), context)
+    const request = { id, expectedRevision: revision, inputs: { message: 'hello' }, allowLive: true }
+    const denied = new WorkflowAgentAccess(runtime, { authorize: request => request.operation !== 'run' })
+    await expect(denied.testDraft(request, context)).rejects.toMatchObject({ code: 'WORKFLOW_AUTHORITY_DENIED' })
+    await expect(access.testDraft({ ...request, allowLive: false }, context)).rejects.toMatchObject({ code: 'WORKFLOW_REQUEST_INVALID' })
+    expect(execute).not.toHaveBeenCalled()
+    expect(await access.testDraft(request, context)).toMatchObject({ draftRevision: revision, status: 'completed', outputs: { answer: 'hello' } })
+    expect(execute).toHaveBeenCalledTimes(1)
+  })
+
   it('fails closed when a caller omits the published revision', async () => {
     const nodes = new WorkflowNodeRegistry()
     registerCoreNodes(nodes)

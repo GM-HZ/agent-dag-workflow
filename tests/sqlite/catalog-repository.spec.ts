@@ -175,6 +175,8 @@ describe('SQLite workflow catalog repository', () => {
     expect(await service.list()).toEqual([expect.objectContaining({ id: 'sqlite-test', draftRevision: 2, publishedRevision: 1 })])
     await service.updateDraft(draft.id, updated.revision, template('Unpublished'))
     expect(await service.search({ query: 'Unpublished' })).toEqual({ items: [] })
+    expect(await service.search({ query: 'UPDATED   sqlite' })).toMatchObject({ items: [{ ref: 'sqlite-test@1' }] })
+    expect(await service.search({ query: 'sqlite %' })).toEqual({ items: [] })
     expect(await service.search({ query: 'Updated' })).toMatchObject({ items: [{ ref: 'sqlite-test@1', name: 'Updated' }] })
     repository.close()
   })

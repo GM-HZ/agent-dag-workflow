@@ -9,6 +9,11 @@ import {
   type WorkflowRevisionSummary,
 } from './types.js'
 
+// Match all literal keywords across the same revision's id, name and description.
+export function searchTerms(query = ''): string[] {
+  return [...new Set(query.toLowerCase().split(/\s+/u).filter(Boolean))]
+}
+
 export interface WorkflowCatalogRepository {
   createDraft(materialized: MaterializedWorkflowTemplate, now: number): Promise<WorkflowDraft>
   readDraft(id: string): Promise<WorkflowDraft | undefined>
@@ -94,7 +99,7 @@ export class InMemoryWorkflowCatalogRepository implements WorkflowCatalogReposit
   }
 
   async searchPublished(request: WorkflowCatalogSearchRequest): Promise<WorkflowCatalogSearchResult> {
-    const query = request.query ?? ''
+    const terms = searchTerms(request.query)
     const limit = request.limit ?? 10
     const after = request.after ?? ''
     const matches = [...this.published.entries()]
@@ -104,7 +109,7 @@ export class InMemoryWorkflowCatalogRepository implements WorkflowCatalogReposit
         const published = revisions.at(-1)!
         const { name, description } = published.template.metadata
         const haystack = `${id}\n${name}\n${description ?? ''}`.toLocaleLowerCase()
-        if (query.length > 0 && !haystack.includes(query)) return []
+        if (!terms.every(term => haystack.includes(term))) return []
         return [{
           id,
           revision: published.revision,

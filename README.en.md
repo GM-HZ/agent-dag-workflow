@@ -23,6 +23,7 @@ adw_examples=node_modules/@gm-hz/agent-dag-workflow/examples
 
 npm exec -- adw validate "$adw_examples/script-transform.workflow.json"
 npm exec -- adw draft put "$adw_examples/script-transform.workflow.json"
+npm exec -- adw draft test script-transform-demo --expected 1 --input "$adw_examples/inputs/script-transform.json"
 npm exec -- adw publish script-transform-demo --expected 1
 npm exec -- adw run script-transform-demo@1 --input "$adw_examples/inputs/script-transform.json"
 ```
@@ -49,6 +50,8 @@ Use `adw help validate --json` to discover options. Check an exact published rev
 The CLI stores drafts, published workflows, and run history in `.agent-dag-workflow.db` in the current directory. To use a different SQLite file, pass the same `--db` path to each command that reads or writes workflow data. The package exposes both `adw` and `agent-workflow` as names for the same CLI.
 
 ## Build your own workflow
+
+Run `adw skill install` in the project root to install the local Skill. After upgrading the package, use `adw skill status` and `adw skill update`. Updates preserve the previous tree. Review local edits before allowing replacement with `--backup`.
 
 Start with the [sample template](examples/script-transform.workflow.json) and the [authoring guide](docs/guide/authoring.md). A template declares its input and output schemas, nodes, edges, and required capabilities. Use a script node for JSON transformations, a condition node to select a branch, or a foreach node to call a tool or agent for each item.
 

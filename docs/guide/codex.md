@@ -4,13 +4,15 @@
 
 ## Codex Plugin
 
-在现有 npm 项目根目录执行。`skill install` 会把入口和按需参考文件一起安装到项目的 `.agents/skills`。同样的文件会被复用，已有的不同内容会保留。升级已安装的旧 Skill 时，先检查并备份旧目录，再从新包安装。
+在现有 npm 项目根目录执行。`skill install` 会把入口和按需参考文件一起安装到项目的 `.agents/skills`。同样的文件会被复用，已有的不同内容会保留。升级项目 npm 依赖后，运行 `npm exec --no -- adw skill status` 对比已安装版本、包内版本和文件摘要。
 
 ```bash
 npm install @gm-hz/agent-dag-workflow
 npm exec --no -- adw skill install
 npm exec --no -- adw doctor
 ```
+
+状态为 `outdated` 时，执行 `npm exec --no -- adw skill update` 同步到本地包内版本。每次替换都会在 `.agents` 下保留旧目录，路径见 `backupPath`。遇到 `modified` 或 `unmanaged` 时先核对本地修改，确认要替换再执行 `skill update --backup`。旧版未记录版本且内容完全一致时，状态为 `current`，安装版本显示为 `null`。这些命令只管理当前项目中的 Skill。
 
 从这个项目打开新的 Codex 会话。第一次可以输入 `用 $workflow-builder 运行内置订单示例，告诉我总金额和 Run ID`。预期总金额为 `100`。CLI 就从项目的 npm 安装中调用，Skill 按需读取。
 
@@ -23,7 +25,7 @@ codex plugin add agent-dag-workflow@agent-dag-workflow-local
 
 ## 核对输入与找回运行
 
-已知发布修订且已有输入文件时，可以直接校验。需要发现修订时先用 `adw search orders --compact`。需要构造输入时再用 `adw describe orders@1 --view schema`。以下命令接续快速入门中已发布的订单流程。
+已知发布修订且已有输入文件时，可以直接校验。需要发现修订时先用 `adw search "order average" --compact`。空格分隔的词必须都出现在同一流程最新发布修订的 ID、名称或说明中。未找到时试一个关键词。需要构造输入时再用 `adw describe orders@1 --view schema`。以下命令接续快速入门中已发布的订单流程。
 
 ```bash
 adw validate orders@1 --input input.json --strict
@@ -33,7 +35,7 @@ adw run-get --idempotency-key batch-001 --compact
 
 校验失败时停止并检查诊断。每笔独立请求使用自己的键。响应丢失时只执行最后一条查询，沿用原来的数据库与身份。只有精确匹配才会返回 `matchedBy: "idempotencyKey"`。已知 Run ID 时用 `adw run-get RUN_ID --compact`。无结果时先核对身份与存储，外部调用结果不明确时由操作者决定下一步。
 
-MCP 的 `workflow_describe` 支持 `{ref, view: "validation", inputs}`。DSH 则使用 `workflow_validate({id, revision, inputs})`。两者都可用 `workflow_run_get` 传入 `runId` 或 `idempotencyKey` 之一查询。DSH 默认身份绑定当前 Agent，跨会话恢复取决于宿主提供的稳定身份映射。
+MCP 和 DSH 都能用 `workflow_search` 查找发布修订。MCP 的 `workflow_describe` 支持 `{ref, view: "validation", inputs}`。DSH 则使用 `workflow_validate({id, revision, inputs})`。两者都可用 `workflow_run_get` 传入 `runId` 或 `idempotencyKey` 之一查询。DSH 默认身份绑定当前 Agent，跨会话恢复取决于宿主提供的稳定身份映射。
 
 Skill 入口负责接入选择和权限边界。运行、创作、排障与证据各有按需参考，执行仍由 CLI 或宿主完成。
 

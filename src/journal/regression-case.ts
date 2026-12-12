@@ -23,7 +23,7 @@ export interface WorkflowCase {
   readonly recorded?: Readonly<Record<string, RecordedCaseNode>>
 }
 
-export function caseFromRun(record: WorkflowRunRecord, registry: WorkflowNodeRegistry, redactFields: readonly string[] = []) {
+export function caseFromRun(record: WorkflowRunRecord, registry: WorkflowNodeRegistry, redactFields: readonly string[] = [], expectedOutputs?: JsonObject) {
   const state = record.checkpoint
   if (state.status !== 'completed' && state.status !== 'failed') throw new Error('select a completed or failed run for a regression case')
   const recorded: [string, RecordedCaseNode][] = []
@@ -55,17 +55,20 @@ export function caseFromRun(record: WorkflowRunRecord, registry: WorkflowNodeReg
     recorded.push([node.id, { ...common, outputs, selectedPorts }])
   }
   const { revision } = record.plan.root
+  const observed = {
+    status: state.status, ...(state.resultOutputs === undefined ? {} : { outputs: state.resultOutputs }),
+    requiredNodes: record.template.spec.nodes.filter(node => state.nodeStates[node.id] === 'succeeded').map(node => node.id),
+    forbiddenTools: [],
+    ...(failed?.type !== 'node.failed' ? {} : { failedNode: failed.nodeId, ...(failed.errorCode === undefined ? {} : { errorCode: failed.errorCode }) }),
+  }
   const sample = snapshotJsonValue({
     format: WORKFLOW_CASE_FORMAT, name: record.template.metadata.name,
     source: { runId: record.runId, ref: revision === undefined ? record.template.metadata.id : `${record.template.metadata.id}@${revision}`,
       semanticHash: record.semanticHash, checkpointSeq: state.seq },
     inputs: record.inputs,
-    expected: {
-      status: state.status, ...(state.resultOutputs === undefined ? {} : { outputs: state.resultOutputs }),
-      requiredNodes: record.template.spec.nodes.filter(node => state.nodeStates[node.id] === 'succeeded').map(node => node.id),
-      forbiddenTools: [],
-      ...(failed?.type !== 'node.failed' ? {} : { failedNode: failed.nodeId, ...(failed.errorCode === undefined ? {} : { errorCode: failed.errorCode }) }),
-    },
+    ...(expectedOutputs === undefined ? { expected: observed } : {
+      baselineExpected: observed, expected: { status: 'completed', outputs: expectedOutputs },
+    }),
     recorded: Object.fromEntries(recorded),
   })
   return redactWorkflowFields(sample, new Set(redactFields))

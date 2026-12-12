@@ -32,6 +32,8 @@ import {
   type PublishedWorkflowRevision,
   type WorkflowCatalogRepository,
   type WorkflowCatalogSummary,
+  type WorkflowCatalogSearchRequest,
+  type WorkflowCatalogSearchResult,
   type WorkflowDraft,
   type WorkflowRevisionPage,
   type WorkflowTemplateDiff,
@@ -292,6 +294,7 @@ export abstract class WorkflowTemplatesService extends Service {
   abstract diff(id: string, candidate: WorkflowTemplate): Promise<WorkflowTemplateDiff>
   abstract publish(id: string, expectedDraftRevision: number): Promise<PublishedWorkflowRevision>
   abstract getPublished(id: string, revision?: number): Promise<PublishedWorkflowRevision>
+  abstract search?(request: WorkflowCatalogSearchRequest): Promise<WorkflowCatalogSearchResult>
   abstract listRevisions?(id: string, query?: { readonly before?: number; readonly limit?: number }): Promise<WorkflowRevisionPage>
   abstract list(): Promise<readonly WorkflowCatalogSummary[]>
 }
@@ -313,6 +316,7 @@ export abstract class RepositoryWorkflowTemplatesService extends WorkflowTemplat
   async diff(id: string, candidate: WorkflowTemplate): Promise<WorkflowTemplateDiff> { return this.catalog.diff(id, candidate) }
   async publish(id: string, expectedDraftRevision: number): Promise<PublishedWorkflowRevision> { return this.catalog.publish(id, expectedDraftRevision) }
   async getPublished(id: string, revision?: number): Promise<PublishedWorkflowRevision> { return this.catalog.getPublished(id, revision) }
+  search(request: WorkflowCatalogSearchRequest) { return this.catalog.search(request) }
   listRevisions(id: string, query?: { readonly before?: number; readonly limit?: number }) { return this.catalog.listRevisions(id, query) }
   async list(): Promise<readonly WorkflowCatalogSummary[]> { return this.catalog.list() }
 }

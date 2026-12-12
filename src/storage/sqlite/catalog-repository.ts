@@ -11,6 +11,7 @@ import {
   type WorkflowDraft,
   type WorkflowRevisionSummary,
 } from '../../catalog/index.js'
+import { searchTerms } from '../../catalog/repository.js'
 import { openWorkflowDatabase, transaction, type SqliteWorkflowOptions } from './database.js'
 
 export type SqliteWorkflowCatalogOptions = SqliteWorkflowOptions
@@ -92,7 +93,7 @@ export class SqliteWorkflowCatalogRepository implements WorkflowCatalogRepositor
   }
 
   async searchPublished(request: WorkflowCatalogSearchRequest): Promise<WorkflowCatalogSearchResult> {
-    const query = request.query ?? ''
+    const terms = searchTerms(request.query)
     const limit = request.limit ?? 10
     const after = request.after ?? ''
     const rows = this.db.prepare(`WITH latest AS (
@@ -101,14 +102,14 @@ export class SqliteWorkflowCatalogRepository implements WorkflowCatalogRepositor
       SELECT r.id, r.revision, r.source_draft_revision, r.template_json, r.content_hash, r.semantic_hash, r.published_at
       FROM workflow_revisions r
       INNER JOIN latest l ON l.id = r.id AND l.revision = r.revision
-      WHERE r.id > ? AND (
-        ? = ''
-        OR instr(lower(r.id), ?) > 0
-        OR instr(lower(CAST(json_extract(r.template_json, '$.metadata.name') AS TEXT)), ?) > 0
-        OR instr(lower(COALESCE(CAST(json_extract(r.template_json, '$.metadata.description') AS TEXT), '')), ?) > 0
+      WHERE r.id > ? AND NOT EXISTS (
+        SELECT 1 FROM json_each(?) AS term
+        WHERE instr(lower(r.id), term.value) = 0
+          AND instr(lower(CAST(json_extract(r.template_json, '$.metadata.name') AS TEXT)), term.value) = 0
+          AND instr(lower(COALESCE(CAST(json_extract(r.template_json, '$.metadata.description') AS TEXT), '')), term.value) = 0
       )
       ORDER BY r.id
-      LIMIT ?`).all(after, query, query, query, query, limit + 1)
+      LIMIT ?`).all(after, JSON.stringify(terms), limit + 1)
     const matches = rows.map(row => {
       const published = decodePublished(row)
       const { name, description } = published.template.metadata

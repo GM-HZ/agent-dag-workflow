@@ -6,6 +6,14 @@ Workflow 是可调用、可发布、可恢复的实体，不是一次性的 Agen
 
 按 [快速开始](./quickstart) 生成并跑通 `orders@1`。打开生成的 `workflow.json`，可以看到完整的输入与输出 Schema、固定的边，以及负责订单整理的 `normalize` 节点。先改 `input.json` 运行几次，再尝试调整 `normalize.with.source` 的汇总格式。完整字段见仓库的 `spec/workflow-template-v1.md`。
 
+## 用自然语言创建草稿
+
+安装 [项目 Skill](./codex) 后，可以向 Agent 提出这样的请求。
+
+> 把仓位库存汇总做成可复用的工作流。输入 bins 数组，每项包含 sku、units 和 active。返回仓位总数、启用仓位的库存总数和 SKU 列表。用一个启用仓位和一个停用仓位校验、保存草稿并试跑。先不要发布。
+
+Agent 负责理解需求和编写 JSON。可先搜索已有发布修订，核对输入、输出和副作用后复用。需要新建时，用 `draft put FILE` 保存并取得草稿修订号。CLI 的 `draft test` 会校验输入并产生可追踪的真实运行，既不发布也不改变草稿。外部节点默认被拦截，只有确认允许真实调用后才能加 `--allow-live`，宿主权限仍然生效。
+
 ## 节点选择
 
 | 需求 | 使用 |
@@ -28,6 +36,8 @@ Script 没有网络、文件、环境变量、密钥或 `eval`。外部结果必
 npm exec -- adw validate workflow.json --input input.json --strict
 npm exec -- adw diff orders workflow.json
 npm exec -- adw draft put workflow.json --expected 1
+npm exec -- adw draft test orders --expected 2 --input input.json
+# 核对结果并确认发布后再继续
 npm exec -- adw publish orders --expected 2
 npm exec -- adw run orders@2 --input input.json
 ```
