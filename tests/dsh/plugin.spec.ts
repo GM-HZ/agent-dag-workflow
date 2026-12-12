@@ -1,7 +1,10 @@
 import { Context, Service } from '@deepseek-ai/cordis'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseWorkflowTemplate, type JsonValue, type WorkflowRunRecord, type WorkflowTemplate } from '../../src/core/index.js'
 import { describe, expect, it, vi } from 'vitest'
+import { parse } from 'yaml'
 import * as DshWorkflowPlugin from '../../src/adapters/dsh/index.js'
 import type {
   DshAgentLike,
@@ -445,10 +448,21 @@ describe('DSH Cordis plugin', () => {
       'workflow_run',
       'workflow_validate',
     ])
-    expect(ctx.skills.definitions.get('workflow-builder')).toMatchObject({
+    const skill = ctx.skills.definitions.get('workflow-builder')!
+    const skillDirectory = fileURLToPath(new URL('../../skills/workflow-builder/', import.meta.url))
+    const markdown = readFileSync(join(skillDirectory, 'SKILL.md'), 'utf8')
+    const [, frontmatter, body] = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(markdown)!
+    expect(skill).toMatchObject({
+      description: parse(frontmatter!).description,
+      resourceBase: { kind: 'directory', path: skillDirectory },
       invocation: { modelInvocable: true, userInvocable: true },
-      content: expect.stringContaining('workflow_nodes_list'),
     })
+    expect(skill.content.trim()).toBe(body?.trim())
+    for (const guide of ['run', 'author', 'recover', 'evidence']) {
+      const reference = `references/${guide}.md`
+      expect(skill.content).toContain(reference)
+      expect(readFileSync(join(skillDirectory, reference), 'utf8').trim()).not.toBe('')
+    }
     const replayed = await (await ctx.dagWorkflowEngine.resume({ runId: run.id, parent })).result
     expect(replayed).toMatchObject({ status: 'completed', outputs: { answer: 'hello' } })
     expect(tools.requests).toHaveLength(1)

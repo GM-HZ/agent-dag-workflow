@@ -30,6 +30,7 @@ jobs:
           registry-url: https://registry.npmjs.org
       - name: Install OIDC-capable npm CLI
         run: npm install --global npm@11.7.0
+      - run: node scripts/sync-codex-plugin.mjs --check
       - run: pnpm install --frozen-lockfile
       - name: Verify immutable release identity
         run: node -e "const p=require('./package.json');if(process.env.GITHUB_REF_NAME!=='v'+p.version)throw new Error('tag '+process.env.GITHUB_REF_NAME+' does not match package '+p.version)"

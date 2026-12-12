@@ -1,7 +1,7 @@
-import { lstat, mkdir, readFile, rmdir, unlink } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { lstat, mkdir, readFile, readdir, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 import { WorkflowAccessError } from '../../access/index.js'
-import { writeWorkflowLines } from './files.js'
+import { writeWorkflowFileWith } from './files.js'
 
 const skill = 'workflow-builder'
 
@@ -11,32 +11,41 @@ export async function installProjectWorkflowSkill() {
   const skills = join(agents, 'skills')
   const directory = join(skills, skill)
   const source = new URL(`../../../skills/${skill}/`, import.meta.url)
-  const [markdown, metadata] = await Promise.all([
-    readFile(new URL('SKILL.md', source), 'utf8'),
-    readFile(new URL('agents/openai.yaml', source), 'utf8'),
-  ])
+  const references = await readdir(new URL('references/', source), { withFileTypes: true })
+  const resources = ['SKILL.md', 'agents/openai.yaml', ...references
+    .filter(entry => entry.isFile() && entry.name.endsWith('.md'))
+    .map(entry => `references/${entry.name}`).sort()]
+  const files = await Promise.all(resources.map(async resource => ({
+    path: join(directory, resource),
+    content: await readFile(new URL(resource, source)),
+  })))
 
   await ensureDirectory(agents)
   await ensureDirectory(skills)
-  const uiDirectory = join(directory, 'agents')
   const path = join(directory, 'SKILL.md')
-  const metadataPath = join(uiDirectory, 'openai.yaml')
   if (!await ensureDirectory(directory)) {
-    if (!await matchesRegularFile(path, markdown, directory) || !await matchesRegularFile(metadataPath, metadata, uiDirectory)) {
-      throw invalid(`A different ${skill} Skill already exists at ${directory}. Review the existing files before replacing them.`)
+    for (const file of files) {
+      if (!await matchesRegularFile(file.path, file.content)) {
+        throw invalid(`A different ${skill} Skill already exists at ${directory}. Review the existing files before replacing them.`)
+      }
     }
     return { skill, path, created: false }
   }
 
   const written: string[] = []
+  const createdDirectories = [directory]
   try {
-    await mkdir(uiDirectory)
-    written.push(await writeWorkflowLines(path, emit => emit(markdown.trimEnd())))
-    written.push(await writeWorkflowLines(metadataPath, emit => emit(metadata.trimEnd())))
+    for (const name of ['agents', 'references']) {
+      const child = join(directory, name)
+      await mkdir(child)
+      createdDirectories.push(child)
+    }
+    for (const file of files) {
+      written.push(await writeWorkflowFileWith(file.path, temporary => writeFile(temporary, file.content, { flag: 'wx' })))
+    }
   } catch (error: unknown) {
     for (const file of written) await unlink(file).catch(() => {})
-    await rmdir(uiDirectory).catch(() => {})
-    await rmdir(directory).catch(() => {})
+    for (const child of createdDirectories.reverse()) await rmdir(child).catch(() => {})
     throw error
   }
   return { skill, path, created: true }
@@ -51,10 +60,10 @@ async function ensureDirectory(path: string): Promise<boolean> {
   }
 }
 
-async function matchesRegularFile(path: string, expected: string, parent: string): Promise<boolean> {
+async function matchesRegularFile(path: string, expected: Buffer): Promise<boolean> {
   try {
-    return (await lstat(parent)).isDirectory() && (await lstat(path)).isFile()
-      && (await readFile(path, 'utf8')).trimEnd() === expected.trimEnd()
+    return (await lstat(dirname(path))).isDirectory() && (await lstat(path)).isFile()
+      && (await readFile(path)).equals(expected)
   } catch (error: unknown) {
     if (hasCode(error, 'ENOENT')) return false
     throw error

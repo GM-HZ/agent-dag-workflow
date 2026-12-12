@@ -27,6 +27,7 @@ jobs:
         with:
           node-version: 22.19.0
           cache: pnpm
+      - run: node scripts/sync-codex-plugin.mjs --check
       - run: pnpm install --frozen-lockfile
       - run: pnpm check
       - run: node examples/run-codex-examples.mjs

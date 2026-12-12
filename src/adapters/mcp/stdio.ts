@@ -19,7 +19,7 @@ export function createWorkflowMcpSdkServer(gateway: WorkflowMcpGateway, options:
     { name: options.name ?? 'agent-dag-workflow', version: options.version ?? packageManifest.version },
     {
       capabilities: { tools: {} },
-      instructions: 'Search and describe one published workflow before running its exact id@revision. Tool count is constant and independent of catalog size.',
+      instructions: 'Describe the chosen published id@revision with view=schema before running it. Search the catalog if its reference is unknown.',
     },
   )
   server.setRequestHandler(ListToolsRequestSchema, async () => ({

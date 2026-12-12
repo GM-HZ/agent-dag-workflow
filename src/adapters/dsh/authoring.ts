@@ -1,5 +1,7 @@
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
+import { parse } from 'yaml'
 import {
   isJsonObject,
   snapshotJsonObject,
@@ -46,15 +48,9 @@ export class WorkflowAuthoringService {
 
 export function registerWorkflowAuthoring(rawContext: Context): () => void {
   const ctx = rawContext as AuthoringContext
+  const skill = loadWorkflowBuilderSkill()
   const disposers = workflowToolDefinitions(ctx).map(definition => ctx.tools.register(definition))
-  const skillContent = readFileSync(new URL('../../../skills/workflow-builder/SKILL.md', import.meta.url), 'utf8')
-  disposers.push(ctx.skills.register({
-    name: 'workflow-builder',
-    description: 'Plan, create, validate, review, publish, and test Agent DAG workflows through guarded workflow tools. Use for requests to build or modify reusable workflows, DAG automations, or workflow templates.',
-    source: 'bundled:agent-dag-workflow',
-    content: stripFrontmatter(skillContent),
-    invocation: { modelInvocable: true, userInvocable: true },
-  }))
+  disposers.push(ctx.skills.register(skill))
   let disposed = false
   return () => {
     if (disposed) return
@@ -324,8 +320,22 @@ function templateJsonArg(value: unknown): WorkflowTemplate {
   return snapshotJsonObject(parsed) as unknown as WorkflowTemplate
 }
 
-function stripFrontmatter(content: string): string {
-  const match = /^---\r?\n[\s\S]*?\r?\n---\r?\n/.exec(content)
+function loadWorkflowBuilderSkill(): Parameters<DshSkillRuntimeLike['register']>[0] {
+  const directory = new URL('../../../skills/workflow-builder/', import.meta.url)
+  const markdown = readFileSync(new URL('SKILL.md', directory), 'utf8')
+  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(markdown)
   if (match === null) throw new Error('workflow-builder SKILL.md is missing YAML frontmatter')
-  return content.slice(match[0].length)
+  const metadata: unknown = parse(match[1]!)
+  if (!isJsonObject(metadata) || metadata.name !== 'workflow-builder'
+    || typeof metadata.description !== 'string' || metadata.description.trim() === '') {
+    throw new Error('workflow-builder SKILL.md frontmatter must define the workflow-builder name and a description')
+  }
+  return {
+    name: metadata.name,
+    description: metadata.description,
+    source: 'bundled:agent-dag-workflow',
+    content: markdown.slice(match[0].length),
+    resourceBase: { kind: 'directory', path: fileURLToPath(directory) },
+    invocation: { modelInvocable: true, userInvocable: true },
+  }
 }

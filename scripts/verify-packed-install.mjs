@@ -118,10 +118,24 @@ try {
   if (latest.data?.runId !== orderRun.data.runId || latest.data.totals?.attempts !== 3) throw new Error('packed CLI latest Trace selected the wrong run')
   const installedSkill = JSON.parse(command(process.execPath, [cliPath, 'skill', 'install'], project))
   const skillPath = join(project, '.agents', 'skills', 'workflow-builder', 'SKILL.md')
-  if (installedSkill.data?.created !== true || (await realpath(installedSkill.data.path)) !== await realpath(skillPath)
-    || !(await readFile(skillPath, 'utf8')).includes('npm exec --no -- adw')) {
+  if (installedSkill.data?.created !== true || (await realpath(installedSkill.data.path)) !== await realpath(skillPath)) {
     throw new Error('packed CLI could not install the project Skill')
   }
+  const skillDirectory = join('skills', 'workflow-builder')
+  const packedSkill = join(packageDirectory, skillDirectory)
+  const installedSkillDirectory = join(project, '.agents', skillDirectory)
+  const pluginDirectory = join(packageDirectory, 'integrations', 'codex', 'agent-dag-workflow')
+  const resources = ['SKILL.md', 'agents/openai.yaml', ...['run', 'author', 'recover', 'evidence'].map(name => `references/${name}.md`)]
+  for (const resource of resources) {
+    const [bundled, installed, mirrored] = await Promise.all([
+      readFile(join(packedSkill, resource)),
+      readFile(join(installedSkillDirectory, resource)),
+      readFile(join(pluginDirectory, skillDirectory, resource)),
+    ])
+    if (!bundled.equals(installed) || !bundled.equals(mirrored)) throw new Error(`packed Skill resource differs: ${resource}`)
+  }
+  const pluginManifest = JSON.parse(await readFile(join(pluginDirectory, '.codex-plugin', 'plugin.json'), 'utf8'))
+  if (pluginManifest.version !== packedManifest.version) throw new Error('packed Codex Plugin version differs from the package version')
   const mcpDoctor = JSON.parse(command(process.execPath, [join(packageDirectory, 'lib', 'mcp-cli.js'), '--config', join(project, '.agent-dag-workflow.json'), '--doctor'], workspace))
   if (mcpDoctor.authorityRef !== 'cli:local' || await realpath(mcpDoctor.database) !== await realpath(doctor.data.database)) {
     throw new Error('packed MCP did not select the same project database and execution identity as the CLI')
@@ -129,7 +143,7 @@ try {
   const relocated = await mkdtemp(join(tmpdir(), 'adw-plugin-relocated-'))
   try {
     const wrapper = join(relocated, 'agent-workflow.mjs')
-    await writeFile(wrapper, await readFile(join(packageDirectory, 'integrations', 'codex', 'agent-dag-workflow', 'scripts', 'agent-workflow.mjs')))
+    await writeFile(wrapper, await readFile(join(pluginDirectory, 'scripts', 'agent-workflow.mjs')))
     const wrapped = JSON.parse(command(process.execPath, [wrapper, 'search', 'orders'], project))
     if (wrapped.data?.items?.[0]?.ref !== 'orders@1') throw new Error('relocated Plugin wrapper could not resolve the npm-local CLI')
   } finally { await rm(relocated, { recursive: true, force: true }) }

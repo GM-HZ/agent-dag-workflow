@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -72,13 +72,44 @@ it('initializes an editable project and uses its same database in a subdirectory
 it('installs the packaged Skill locally and preserves user changes', async () => {
   const directory = createTestDirectory()
   vi.spyOn(process, 'cwd').mockReturnValue(directory)
-  const path = join(directory, '.agents', 'skills', 'workflow-builder', 'SKILL.md')
+  const skill = join(directory, '.agents', 'skills', 'workflow-builder')
+  const path = join(skill, 'SKILL.md')
   expect(await call('skill', 'install')).toMatchObject({ exitCode: 0, envelope: { data: { skill: 'workflow-builder', path, created: true } } })
   expect(readFileSync(path, 'utf8')).toContain('npm exec --no -- adw')
+  for (const name of ['run', 'author', 'recover', 'evidence']) {
+    const source = new URL(`../../skills/workflow-builder/references/${name}.md`, import.meta.url)
+    expect(readFileSync(join(skill, 'references', `${name}.md`))).toEqual(readFileSync(source))
+  }
   expect(await call('skill', 'install')).toMatchObject({ exitCode: 0, envelope: { data: { created: false } } })
-  writeFileSync(path, 'existing user content')
+  const userReference = join(skill, 'references', 'author.md')
+  writeFileSync(userReference, 'existing user content')
   expect(await call('skill', 'install')).toMatchObject({ exitCode: 2, envelope: { error: { code: 'WORKFLOW_REQUEST_INVALID' } } })
-  expect(readFileSync(path, 'utf8')).toBe('existing user content')
+  expect(readFileSync(userReference, 'utf8')).toBe('existing user content')
+})
+
+it('refuses symbolic links for an installed Skill reference and its directory', async () => {
+  const directory = createTestDirectory()
+  const external = createTestDirectory()
+  vi.spyOn(process, 'cwd').mockReturnValue(directory)
+  expect(await call('skill', 'install')).toMatchObject({ exitCode: 0 })
+  const references = join(directory, '.agents', 'skills', 'workflow-builder', 'references')
+  const path = join(references, 'author.md')
+  const outside = join(external, 'author.md')
+  const original = readFileSync(path)
+  writeFileSync(outside, original)
+  rmSync(path)
+  symlinkSync(outside, path, 'file')
+  expect(await call('skill', 'install')).toMatchObject({ exitCode: 2, envelope: { error: { code: 'WORKFLOW_REQUEST_INVALID' } } })
+  expect(lstatSync(path).isSymbolicLink()).toBe(true)
+  expect(readFileSync(outside)).toEqual(original)
+
+  for (const name of ['evidence', 'recover', 'run']) {
+    writeFileSync(join(external, `${name}.md`), readFileSync(join(references, `${name}.md`)))
+  }
+  rmSync(references, { recursive: true })
+  symlinkSync(external, references, 'junction')
+  expect(await call('skill', 'install')).toMatchObject({ exitCode: 2, envelope: { error: { code: 'WORKFLOW_REQUEST_INVALID' } } })
+  expect(lstatSync(references).isSymbolicLink()).toBe(true)
 })
 
 it('preserves explicit overrides, existing standalone databases, and Git worktree boundaries', async () => {
