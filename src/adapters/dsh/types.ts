@@ -149,6 +149,7 @@ export interface DshSkillRuntimeLike {
     readonly description: string
     readonly source: string
     readonly content: string
+    readonly resourceBase?: { readonly kind: 'directory'; readonly path: string }
     readonly invocation?: { readonly modelInvocable: boolean; readonly userInvocable: boolean }
   }): () => void
 }

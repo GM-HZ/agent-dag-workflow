@@ -4,7 +4,7 @@
 
 ## Codex Plugin
 
-在现有 npm 项目根目录执行。`skill install` 会把包内的 Skill 安装到项目的 `.agents/skills`。同样的文件会被复用，已修改的 Skill 会保留。
+在现有 npm 项目根目录执行。`skill install` 会把入口和按需参考文件一起安装到项目的 `.agents/skills`。同样的文件会被复用，已有的不同内容会保留。升级已安装的旧 Skill 时，先检查并备份旧目录，再从新包安装。
 
 ```bash
 npm install @gm-hz/agent-dag-workflow
@@ -27,7 +27,7 @@ codex plugin add agent-dag-workflow@agent-dag-workflow-local
 search → describe(schema) → run(exact revision) → run-get / trace
 ```
 
-Skill 不包含另一套执行逻辑，也不会把完整 Catalog 塞进上下文。
+Skill 入口负责接入选择和权限边界。运行、创作、排障与证据各有按需参考，执行仍由 CLI 或宿主完成。
 
 ## 完整 Codex 访问回归
 

@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { canvasText } from '../src/canvas/client/messages.js'
 import { blankTemplate } from '../src/canvas/client/model.js'
@@ -7,7 +7,7 @@ const studio = readFileSync(new URL('../src/canvas/client/studio.tsx', import.me
 const overlay = readFileSync(new URL('../src/canvas/client/overlay.tsx', import.meta.url), 'utf8')
 const client = readFileSync(new URL('../src/canvas/client/index.ts', import.meta.url), 'utf8')
 const model = readFileSync(new URL('../src/canvas/client/model.ts', import.meta.url), 'utf8')
-const skill = readFileSync(new URL('../skills/workflow-builder/SKILL.md', import.meta.url), 'utf8')
+const skillDirectory = new URL('../skills/workflow-builder/', import.meta.url)
 
 describe('user experience contract', () => {
   it('uses one product name and localized workflow terminology in the shipped UI', () => {
@@ -44,10 +44,11 @@ describe('user experience contract', () => {
     expect(studio).not.toContain('IBM Plex Mono')
   })
 
-  it('instructs the Agent to hand off a compact reference to the same template', () => {
-    expect(skill).toContain('report only the Workflow name/id, current draft revision')
-    expect(skill).toContain('Never print complete templates, execution plans, event histories')
-    expect(skill).toContain('Do not create a second DSL')
-    expect(skill).toContain('Do not start or require MCP when the CLI is available')
+  it('links the task references from the Skill entrypoint', () => {
+    const skill = readFileSync(new URL('SKILL.md', skillDirectory), 'utf8')
+    const links = [...skill.matchAll(/\]\(references\/([a-z0-9-]+\.md)\)/g)].map(match => match[1])
+    const files = readdirSync(new URL('references/', skillDirectory)).filter(name => name.endsWith('.md'))
+    expect(links.length).toBeGreaterThan(0)
+    expect(links.sort()).toEqual(files.sort())
   })
 })
