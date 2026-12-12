@@ -6,9 +6,9 @@
 
 [终端快速开始](docs/guide/quickstart.md) · [Codex / Skill](docs/guide/codex.md) · [DSH / Canvas](docs/guide/dsh.md)
 
-[1.1.0 发布与升级说明](docs/release.md)
+[1.2.0 发布与升级说明](docs/release.md)
 
-> `npm latest` 的 1.1.0 可以运行订单示例。草稿试跑、Skill 状态与升级、DSH 运行历史和 `sumDecimal` 属于后续开发内容。使用前在项目目录执行 `npm ls @gm-hz/agent-dag-workflow --depth=0`，并用 `npm exec --no -- adw help` 确认本地命令。
+> 在项目目录执行 `npm exec --no -- adw --version` 核对本地版本。升级后用 `npm exec --no -- adw skill status` 检查项目中的 Codex Skill 是否需要更新。
 
 它不是另一个 Coze/Dify 平台，也不内建模型 Provider、凭据中心或 Tool 市场。Host 继续负责已有的 Agent/Tool/Skill/MCP 生态；本项目只负责把离散能力变成稳定流程。
 
@@ -309,7 +309,7 @@ DeepSeek Harness 是一个 Adapter，不是 Core 前提。安装同一个包即�
 dsh plugin --profile web add @gm-hz/agent-dag-workflow
 ```
 
-安装器从 `package.json` 的 `engines.dsh` 读取兼容版本。`1.1.0` 的正式发布门禁覆盖 DSH `0.2.0-rc.2` 和 `0.2.2-rc.5`，`0.2.3-alpha.2` 作为预览兼容版本。DSH 0.1 可参考本包 `1.0.0` 的安装说明。
+安装器从 `package.json` 的 `engines.dsh` 读取兼容版本。`1.2.0` 的正式发布门禁覆盖 DSH `0.2.0-rc.2` 和 `0.2.2-rc.5`，`0.2.3-alpha.2` 作为预览兼容版本。DSH 0.1 可参考本包 `1.0.0` 的安装说明。
 
 从当前源码验证时只链接仓库根目录：
 

@@ -8,7 +8,7 @@ Workflow 是可调用、可发布、可恢复的实体，不是一次性的 Agen
 
 ## 用自然语言创建草稿
 
-> 以下 `draft test` 和 `sumDecimal` 需要开发版。1.1.0 只支持校验、保存草稿和发布后运行。
+> `draft test` 和 `sumDecimal` 需要 1.2.0 或更高版本。
 
 安装 [项目 Skill](./codex) 后，可以向 Agent 提出这样的请求。
 

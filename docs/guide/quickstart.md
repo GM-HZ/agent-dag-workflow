@@ -4,7 +4,7 @@
 
 ## 先确认安装方式
 
-使用本地安装时，在项目目录中用 `npm exec --no -- adw` 代替文档中的简写 `adw`。首次下载依赖可能需要几十秒。可用 `npm ls @gm-hz/agent-dag-workflow --depth=0` 查看本地包版本。1.1.0 支持下方入门流程。开发版还支持 `npm exec --no -- adw --version`、草稿试跑和 Skill 升级。
+使用本地安装时，在项目目录中用 `npm exec --no -- adw` 代替文档中的简写 `adw`。首次下载依赖可能需要几十秒。安装后可用 `npm exec --no -- adw --version` 查看版本。
 
 ## 1. 运行内置示例
 
@@ -60,7 +60,7 @@ npm exec -- adw trace RUN_ID --events
 
 如果只运行了第一步的 `demo`，用原目录里的 `npx --package @gm-hz/agent-dag-workflow adw runs --workflow script-transform-demo` 找回运行。`demo` 输出的 `data.traceCommand` 也包含实际 Run ID 和数据库路径。
 
-开发版的 `data.traceCommand` 是参数数组，包含当前 Node 和 CLI 的实际路径。程序可直接以第一个元素为可执行文件、其余元素为参数执行，无需全局安装。在终端中按上面的命令替换 Run ID 即可。
+`data.traceCommand` 是参数数组，包含当前 Node 和 CLI 的实际路径。程序可直接以第一个元素为可执行文件、其余元素为参数执行，无需全局安装。在终端中按上面的命令替换 Run ID 即可。
 
 完整导出用 `--all`。JSONL 的第一行是运行快照，之后按序记录截至导出开始时已提交的所有 Journal 事件。运行完成、失败、取消或暂停都可以导出。
 

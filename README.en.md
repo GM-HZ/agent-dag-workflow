@@ -1,6 +1,6 @@
 # Agent DAG Workflow
 
-> The npm release 1.1.0 supports the starter demo. Draft trials, Skill updates, DSH run history and `sumDecimal` are development features. Check `npm ls @gm-hz/agent-dag-workflow --depth=0` and `npm exec --no -- adw help` for your installation.
+> Version 1.2.0 adds draft trials, Skill updates, DSH run history and `sumDecimal`. Run `npm exec --no -- adw --version` from your project to check the installed version.
 
 [简体中文](README.md) · English
 

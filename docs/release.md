@@ -1,5 +1,26 @@
 # 发布与升级
 
+## 1.2.0
+
+### 新功能
+
+- 可以先搜索已有工作流，校验指定的发布修订。请求中断后，可用原幂等键找回运行，避免重复调用。
+- 用自然语言创建草稿后，可以通过 `adw draft test` 或 DSH 的 `workflow_draft_test` 试跑指定修订。相同身份、模板语义和输入会复用试跑记录，包括失败记录。要重新执行，请指定新幂等键。涉及外部调用时仍需明确授权。
+- DSH 的 `workflow_runs` 可查最近失败的流程和运行编号。默认仅查当前会话，私人环境可选择跨会话摘要。完整读取、恢复和取消仍需原身份。
+- 可从历史运行生成回归样本，离线核对修复结果。金额求和可用 `sumDecimal`，输入超出指定小数位数时会报错。
+
+### 从 1.1.0 升级
+
+在项目目录中更新依赖并核对版本。已有的 SQLite 数据库继续使用 v12，无需迁移。
+
+```bash
+npm install @gm-hz/agent-dag-workflow@1.2.0
+npm exec --no -- adw --version
+npm exec --no -- adw demo
+```
+
+订单示例的预期总金额为 `100`。使用项目级 Codex Skill 时，运行 `npm exec --no -- adw skill status`。状态为 `outdated` 时执行 `npm exec --no -- adw skill update`。若为 `modified` 或 `unmanaged`，先核对本地内容，确认替换后再用 `skill update --backup`。替换前的文件保存在 `.agents` 下。
+
 ## 1.1.0
 
 - DSH Canvas 首页可以打开最近草稿、恢复个人运行、运行收藏的固定修订并核对定时试跑。失败摘要直达出错节点和对应 Journal 事件。[DSH / Canvas 指南](./guide/dsh)
